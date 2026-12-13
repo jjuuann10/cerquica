@@ -163,9 +163,10 @@ Para no agotar las horas de cómputo gratuitas de Neon manteniendo la BD despier
 
 ### 5.1 Vista Marco (`/marco`)
 
-1. **Estado inicial: Modo Cuadro limpio (y carta de estreno opcional):**
-   - Al arrancar `/marco`, la app entra directamente en **Modo Cuadro**: fotos, vídeos y notas pasando a pantalla completa, **sin menús, botones ni barras visibles**, pareciendo un cuadro fotográfico tradicional.
-   - **Carta de estreno (opcional para el día de Navidad):** solo si `welcome_letter` está activa y `welcome_opened_at === null`, se muestra el sobre navideño una única vez; al tocar *"Entrar a Cerquica"* se guarda `welcome_opened_at` y a partir de ese momento el marco siempre arranca directo en Modo Cuadro.
+1. **Carta de estreno (primera apertura) y estado habitual (Modo Cuadro limpio):**
+   - **Primera apertura (regalo de Navidad):** mientras `welcome_opened_at === null`, la pantalla muestra un sobre navideño cálido (*"Para casa, con cariño — Toca para abrir"*). Al tocarlo se despliega tu carta (`welcome_letter`) y al pulsar *"Entrar a Cerquica"* se registra `welcome_opened_at`. *(En `/enviar` tienes el botón "Reiniciar carta de estreno" para probarla y dejarla cerrada de nuevo antes de envolver el regalo).*
+   - **A partir de entonces (estado habitual):** al arrancar o estar en reposo, `/marco` entra directamente en **Modo Cuadro** pasando fotos, vídeos y notas a pantalla completa, **sin menús, botones ni barras visibles**.
+   - **Releer la carta cuando quieran:** la carta queda siempre guardada y accesible desde el botón **✉️ Carta** dentro del menú (`swipe up`) para que tu familia pueda volver a leerla tantas veces como quiera.
 
 2. **Modo Cuadro (estado de reposo):**
    - Ocupa el 100 % de la pantalla sin barras ni botones fijos.
@@ -190,6 +191,7 @@ Para no agotar las horas de cómputo gratuitas de Neon manteniendo la BD despier
        - **❤️ Te echo de menos** (animación de corazones suaves + confirmación *"Aviso enviado a Juan"*).
        - **🌍 Mapa** (abre el globo terráqueo interactivo).
        - **🖼️ Galería** (abre la rejilla por meses y filtros).
+       - **✉️ Carta** (vuelve a abrir tu carta de estreno navideña cuando quieran releerla).
        - **📌 Fijar esta foto / Seguir pasando** (cambia `album_mode` entre `pinned` y `slideshow`).
        - **🔊 Escuchar / Silenciar** (solo cuando el recuerdo actual es vídeo).
 
