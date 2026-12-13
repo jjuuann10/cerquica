@@ -86,6 +86,7 @@ export function GloboInteractivo({
     lastY: number;
   }>({ active: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 });
   const pinchDistRef = useRef<number | null>(null);
+  const activePointersRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     zoomRef.current = zoomFactor;
@@ -310,6 +311,11 @@ export function GloboInteractivo({
   }, [drawFrame]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.add(e.pointerId);
+    if (!e.isPrimary || activePointersRef.current.size > 1) {
+      dragRef.current.active = false;
+      return;
+    }
     targetRotationRef.current = null;
     dragRef.current = {
       active: true,
@@ -324,7 +330,7 @@ export function GloboInteractivo({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!dragRef.current.active) return;
+    if (!dragRef.current.active || !e.isPrimary || activePointersRef.current.size > 1) return;
     const dx = e.clientX - dragRef.current.lastX;
     const dy = e.clientY - dragRef.current.lastY;
     if (Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 6) {
@@ -339,6 +345,8 @@ export function GloboInteractivo({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (!e.isPrimary) return;
     const wasTap = dragRef.current.active && !dragRef.current.moved;
     dragRef.current.active = false;
     if (wasTap && canvasRef.current) {
@@ -352,20 +360,24 @@ export function GloboInteractivo({
 
   const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 2) {
+      dragRef.current.active = false;
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
-      if (pinchDistRef.current !== null) {
+      if (pinchDistRef.current !== null && pinchDistRef.current > 0) {
         const delta = dist / pinchDistRef.current;
-        setZoomFactor((z) => Math.max(0.85, Math.min(3.5, z * delta)));
+        zoomRef.current = Math.max(0.85, Math.min(3.5, zoomRef.current * delta));
       }
       pinchDistRef.current = dist;
     }
   };
 
   const handleTouchEnd = () => {
-    pinchDistRef.current = null;
+    if (pinchDistRef.current !== null) {
+      pinchDistRef.current = null;
+      setZoomFactor(zoomRef.current);
+    }
   };
 
   const distanceFromHome =
@@ -483,7 +495,7 @@ export function GloboInteractivo({
                   >
                     {thumbUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={thumbUrl} alt={m.caption ?? selectedPin.name} className="h-full w-full object-cover" />
+                      <img src={thumbUrl} crossOrigin="anonymous" alt={m.caption ?? selectedPin.name} className="h-full w-full object-cover" />
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center bg-paper p-3 text-ink">
                         {m.type === "video" ? <Film className="mb-2 h-7 w-7 text-accent" /> : <FileText className="mb-2 h-7 w-7 text-accent" />}

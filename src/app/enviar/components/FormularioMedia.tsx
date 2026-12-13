@@ -107,16 +107,23 @@ export function FormularioMedia({
       const signed = (await signRes.json()) as {
         uploadUrl: string;
         key: string;
+        cacheControl?: string;
         thumbUploadUrl?: string;
         thumbKey?: string;
       };
 
-      await uploadBlobWithProgress(signed.uploadUrl, mediaBlob, mimeType, (pct) => {
-        setProgress(15 + Math.round(pct * 0.7));
-      });
+      await uploadBlobWithProgress(
+        signed.uploadUrl,
+        mediaBlob,
+        mimeType,
+        (pct) => {
+          setProgress(15 + Math.round(pct * 0.7));
+        },
+        signed.cacheControl
+      );
 
       if (thumbBlob && signed.thumbUploadUrl) {
-        await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {});
+        await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {}, signed.cacheControl);
       }
 
       setProgress(92);

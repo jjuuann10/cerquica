@@ -171,5 +171,58 @@ describe("MarcoClient", () => {
     fireEvent.click(screen.getByRole("button", { name: /Te echo de menos/i }));
     expect(await screen.findByRole("button", { name: "Mamá" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Papá" })).toBeInTheDocument();
+
+    // R2 image uses crossOrigin="anonymous" so Service Worker receives 200 OK instead of opaque status 0
+    const img = screen.getByAltText("Atardecer bonito");
+    expect(img).toHaveAttribute("crossorigin", "anonymous");
+  });
+
+  it("advances slideshow cleanly when slideshowIntervalSec >= 30 across 30s clock ticks and does not re-fetch weather on pin", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const m1 = makeMemory("1", { caption: "Slide Uno" });
+    const m2 = makeMemory("2", { caption: "Slide Dos" });
+    let weatherCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(
+          JSON.stringify({ settings: makeSettings({ slideshowIntervalSec: 45 }), memories: [m1, m2], unreadQueue: [] }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/frame/weather")) {
+        weatherCalls += 1;
+        return new Response(JSON.stringify({ weather: { city: "Cracovia", tempC: 3, icon: "snow", description: "Nieve" } }), { status: 200 });
+      }
+      if (url.includes("/api/frame/pin")) {
+        return new Response(
+          JSON.stringify({ settings: makeSettings({ slideshowIntervalSec: 45, albumMode: "pinned", pinnedMemoryId: "2" }) }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ version: 1 }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      render(<MarcoClient r2PublicUrl="https://cdn.example.com" />);
+      expect(await screen.findByText("Slide Uno")).toBeInTheDocument();
+
+      // Advance past both a 30s clock tick AND the 45s slideshow interval
+      await vi.advanceTimersByTimeAsync(46_000);
+      expect(await screen.findByText("Slide Dos")).toBeInTheDocument();
+
+      // Pinning must NOT re-trigger /api/frame/weather
+      const initialWeatherCalls = weatherCalls;
+      const frameStage = screen.getByTestId("frame-stage");
+      fireEvent.touchStart(frameStage, { touches: [{ clientX: 200, clientY: 400 }] });
+      fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 200, clientY: 280 }] });
+      fireEvent.click(await screen.findByRole("button", { name: /Fijar foto/i }));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(weatherCalls).toBe(initialWeatherCalls);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

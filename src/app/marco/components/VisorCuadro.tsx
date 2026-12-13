@@ -88,6 +88,7 @@ export function VisorCuadro({
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={mediaUrl}
+              crossOrigin="anonymous"
               alt=""
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-2xl"
@@ -96,6 +97,7 @@ export function VisorCuadro({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={mediaUrl}
+            crossOrigin="anonymous"
             alt={memory.caption ?? "Recuerdo"}
             className={`relative z-10 h-full w-full transition-opacity duration-700 ${
               isPortrait ? "object-contain" : "object-cover"
@@ -109,7 +111,7 @@ export function VisorCuadro({
           {videoFailed && thumbUrl ? (
             <div className="relative flex h-full w-full items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={thumbUrl} alt={memory.caption ?? "Vídeo"} className="h-full w-full object-cover opacity-70" />
+              <img src={thumbUrl} crossOrigin="anonymous" alt={memory.caption ?? "Vídeo"} className="h-full w-full object-cover opacity-70" />
               <span className="absolute rounded-full bg-canvas/80 px-5 py-2 text-sm text-paper">
                 {isOffline ? "Vídeo disponible con Wi-Fi" : "No se pudo reproducir el vídeo"}
               </span>

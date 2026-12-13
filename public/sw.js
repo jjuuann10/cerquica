@@ -63,11 +63,15 @@ self.addEventListener("fetch", (event) => {
       caches.open(PHOTOS_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
         if (cached) return cached;
-        const response = await fetch(request);
-        if (response && response.status === 200) {
-          cache.put(request, response.clone()).then(() => trimCacheLru(PHOTOS_CACHE, MAX_CACHED_PHOTOS));
+        try {
+          const response = await fetch(request);
+          if (response && response.status === 200) {
+            cache.put(request, response.clone()).then(() => trimCacheLru(PHOTOS_CACHE, MAX_CACHED_PHOTOS));
+          }
+          return response;
+        } catch {
+          return Response.error();
         }
-        return response;
       })
     );
     return;

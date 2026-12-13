@@ -123,6 +123,7 @@ export function RegaloPendiente({
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={mediaUrl}
+                crossOrigin="anonymous"
                 alt=""
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-45 blur-2xl"
@@ -131,6 +132,7 @@ export function RegaloPendiente({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={mediaUrl}
+              crossOrigin="anonymous"
               alt={current.caption ?? "Foto nueva"}
               className={`relative z-10 h-full w-full ${isPortrait ? "object-contain" : "object-cover"}`}
             />

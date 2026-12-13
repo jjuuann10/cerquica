@@ -85,7 +85,7 @@ export function HistorialRecuerdos({
             <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-canvas">
               {thumbUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={thumbUrl} alt={m.caption ?? "Recuerdo"} className="h-full w-full object-cover" />
+                <img src={thumbUrl} crossOrigin="anonymous" alt={m.caption ?? "Recuerdo"} className="h-full w-full object-cover" />
               ) : (
                 <div className="flex h-full w-full items-center justify-center bg-paper text-accent">
                   {m.type === "video" ? <Film className="h-6 w-6" /> : <FileText className="h-6 w-6" />}

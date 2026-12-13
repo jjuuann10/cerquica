@@ -80,7 +80,16 @@ describe("frame API routes", () => {
     expect(publishSyncVersion).not.toHaveBeenCalled();
   });
 
-  it("records reaction with fromMember", async () => {
+  it("records reaction with fromMember and rejects non-UUID memoryId on /seen", async () => {
+    const badSeen = await postSeen(
+      new Request("http://localhost/api/frame/seen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: frameCookieHeader },
+        body: JSON.stringify({ memoryId: "not-a-uuid" }),
+      })
+    );
+    expect(badSeen.status).toBe(400);
+
     const res = await postReaction(
       new Request("http://localhost/api/frame/reactions", {
         method: "POST",

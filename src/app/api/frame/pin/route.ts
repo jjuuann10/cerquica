@@ -5,7 +5,7 @@ import { getRuntime } from "@/lib/runtime";
 
 const pinSchema = z.object({
   mode: z.enum(["slideshow", "pinned"]),
-  memoryId: z.string().min(1).nullable().optional(),
+  memoryId: z.string().uuid().nullable().optional(),
 });
 
 export async function POST(request: Request) {

@@ -106,7 +106,12 @@ export function parseCookies(cookieHeader: string | null): Record<string, string
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
-    if (key) map[key] = decodeURIComponent(val);
+    if (!key) continue;
+    try {
+      map[key] = decodeURIComponent(val);
+    } catch {
+      map[key] = val;
+    }
   }
   return map;
 }
@@ -128,8 +133,12 @@ export function attachSessionCookie(
   });
 }
 
+function getSessionSecret(): string {
+  return process.env.SESSION_SECRET?.trim() || getServerEnv().SESSION_SECRET;
+}
+
 export async function requireSender(request: Request): Promise<NextResponse | null> {
-  const secret = process.env.SESSION_SECRET ?? getServerEnv().SESSION_SECRET;
+  const secret = getSessionSecret();
   const cookies = parseCookies(request.headers.get("cookie"));
   const session = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
@@ -137,7 +146,7 @@ export async function requireSender(request: Request): Promise<NextResponse | nu
 }
 
 export async function requireFrameOrSender(request: Request): Promise<NextResponse | null> {
-  const secret = process.env.SESSION_SECRET ?? getServerEnv().SESSION_SECRET;
+  const secret = getSessionSecret();
   const cookies = parseCookies(request.headers.get("cookie"));
   const frameSession = await verifySessionToken(cookies[FRAME_COOKIE], ["frame"], secret);
   if (frameSession) return null;

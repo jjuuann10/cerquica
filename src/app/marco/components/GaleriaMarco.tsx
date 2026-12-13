@@ -106,7 +106,7 @@ export function GaleriaMarco({ memories, r2PublicUrl, onSelectMemory, onClose }:
                       >
                         {thumbUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={thumbUrl} alt={m.caption ?? "Recuerdo"} className="h-full w-full object-cover" />
+                          <img src={thumbUrl} crossOrigin="anonymous" alt={m.caption ?? "Recuerdo"} className="h-full w-full object-cover" />
                         ) : (
                           <div className="flex h-full w-full flex-col items-center justify-center bg-paper p-4 text-ink">
                             {m.type === "video" ? (

@@ -29,6 +29,7 @@ beforeEach(async () => {
     createPresignedUpload: vi.fn(async (input) => ({
       uploadUrl: "https://r2.example/put-media",
       key: `media/fake.${input.kind === "photo" ? "webp" : "mp4"}`,
+      cacheControl: "public, max-age=31536000, immutable",
       thumbUploadUrl: input.includeThumb ? "https://r2.example/put-thumb" : undefined,
       thumbKey: input.includeThumb ? "thumbs/fake.jpg" : undefined,
     })),
@@ -147,5 +148,51 @@ describe("sender API routes", () => {
     expect(settings.setupCompleted).toBe(true);
     expect(settings.welcomeOpenedAt).toBeNull();
     expect(publishSyncVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects empty PATCH body, non-UUID ids, and >280 char captions on photo memories", async () => {
+    const badUuid = await patchMemory(
+      new Request("http://localhost/api/sender/memories/not-a-uuid", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({ caption: "ok" }),
+      }),
+      { params: Promise.resolve({ id: "not-a-uuid" }) }
+    );
+    expect(badUuid.status).toBe(400);
+
+    const createRes = await postMemory(
+      new Request("http://localhost/api/sender/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({
+          type: "photo",
+          caption: "Inicial",
+          mediaKey: "media/p.webp",
+          mimeType: "image/webp",
+        }),
+      })
+    );
+    const { memory } = (await createRes.json()) as { memory: { id: string } };
+
+    const emptyPatch = await patchMemory(
+      new Request(`http://localhost/api/sender/memories/${memory.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: memory.id }) }
+    );
+    expect(emptyPatch.status).toBe(400);
+
+    const tooLongCaption = await patchMemory(
+      new Request(`http://localhost/api/sender/memories/${memory.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({ caption: "a".repeat(300) }),
+      }),
+      { params: Promise.resolve({ id: memory.id }) }
+    );
+    expect(tooLongCaption.status).toBe(400);
   });
 });

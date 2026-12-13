@@ -44,6 +44,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const [now, setNow] = useState(() => new Date());
 
   const syncVersionRef = useRef<number | null>(null);
+  const pendingSeenIdsRef = useRef<Set<string>>(new Set());
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapTimeRef = useRef<number>(0);
   const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -64,6 +65,25 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
 
   const fetchFullState = useCallback(async () => {
     try {
+      // Flush any seen acknowledgments that failed while offline before fetching state
+      if (pendingSeenIdsRef.current.size > 0) {
+        const toFlush = Array.from(pendingSeenIdsRef.current);
+        await Promise.all(
+          toFlush.map(async (memoryId) => {
+            try {
+              const ack = await fetch("/api/frame/seen", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ memoryId }),
+              });
+              if (ack.ok) pendingSeenIdsRef.current.delete(memoryId);
+            } catch {
+              // Keep queued for next reconnect
+            }
+          })
+        );
+      }
+
       const res = await fetch("/api/frame/state", { cache: "no-store" });
       if (res.status === 401) {
         setUnpaired(true);
@@ -74,14 +94,17 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         settings: FrameSettingsRecord;
         memories: MemoryRecord[];
       };
+      const mergedMemories = data.memories.map((m) =>
+        pendingSeenIdsRef.current.has(m.id) && !m.seenAt ? { ...m, seenAt: new Date().toISOString() } : m
+      );
       setUnpaired(false);
       setIsOffline(false);
       setSettings(data.settings);
-      setMemories(data.memories);
+      setMemories(mergedMemories);
       syncVersionRef.current = data.settings.syncVersion;
       void saveCachedFrameState({
         settings: data.settings,
-        memories: data.memories,
+        memories: mergedMemories,
         savedAt: new Date().toISOString(),
       });
       return true;
@@ -110,9 +133,13 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     };
   }, [fetchFullState]);
 
-  // Fetch Erasmus weather periodically (every 30 min)
+  // Fetch Erasmus weather periodically (every 30 min) — only depends on city/coords, never whole settings object
+  const erasmusCity = settings?.erasmusCity;
+  const erasmusLat = settings?.erasmusLat;
+  const erasmusLon = settings?.erasmusLon;
+
   useEffect(() => {
-    if (!settings || unpaired) return;
+    if (!erasmusCity || unpaired) return;
     let active = true;
     const loadWeather = async () => {
       try {
@@ -130,7 +157,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       active = false;
       clearInterval(id);
     };
-  }, [settings?.erasmusCity, settings?.erasmusLat, settings?.erasmusLon, unpaired, settings]);
+  }, [erasmusCity, erasmusLat, erasmusLon, unpaired]);
 
   const frameState = useMemo(() => {
     if (!settings) return null;
@@ -178,19 +205,40 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     };
   }, [r2PublicUrl, unpaired, frameState?.mode, fetchFullState]);
 
+  // Stable Madrid calendar day string so 30s clock ticks don't rebuild deck or reset slideshow timer
+  const madridDayKey = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Madrid",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(now),
+    [now]
+  );
+
+  const albumMode = settings?.albumMode ?? "slideshow";
+  const pinnedMemoryId = settings?.pinnedMemoryId ?? null;
+  const returnDate = settings?.returnDate ?? null;
+  const slideshowIntervalSec = settings?.slideshowIntervalSec ?? 25;
+
   const deck = useMemo(() => {
     if (!settings) return [];
-    return buildSlideshowDeck(memories, settings, now);
-  }, [memories, settings, now]);
+    const anchorDate = new Date(`${madridDayKey}T12:00:00Z`);
+    return buildSlideshowDeck(memories, { albumMode, pinnedMemoryId, returnDate }, anchorDate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memories, albumMode, pinnedMemoryId, returnDate, madridDayKey, Boolean(settings)]);
 
   const safeIndex = deck.length > 0 ? deckIndex % deck.length : 0;
   const currentItem = deck[safeIndex] ?? null;
   const currentMemory = currentItem?.kind === "memory" ? currentItem.memory : null;
+  const currentItemKind = currentItem?.kind ?? null;
+  const currentMemoryId = currentMemory?.id ?? null;
 
-  // Auto-advance slideshow in normal frame mode
+  // Auto-advance slideshow in normal frame mode (keyed on stable primitives, immune to 30s clock tick)
   useEffect(() => {
     if (
-      !settings ||
+      !currentItemKind ||
       frameState?.mode !== "frame" ||
       deck.length <= 1 ||
       menuOpen ||
@@ -202,16 +250,16 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       return;
     }
     const durationMs =
-      currentItem?.kind === "countdown"
+      currentItemKind === "countdown"
         ? COUNTDOWN_SLIDE_MS
-        : Math.max(8, settings.slideshowIntervalSec) * 1000;
+        : Math.max(8, slideshowIntervalSec) * 1000;
 
     const id = setTimeout(() => {
       setDeckIndex((idx) => (idx + 1) % deck.length);
     }, durationMs);
     return () => clearTimeout(id);
   }, [
-    settings,
+    slideshowIntervalSec,
     frameState?.mode,
     deck.length,
     menuOpen,
@@ -219,7 +267,8 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     globeOpen,
     replayingLetter,
     videoUnmuted,
-    currentItem,
+    currentItemKind,
+    currentMemoryId,
     safeIndex,
   ]);
 
@@ -266,7 +315,14 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
 
   const handleMarkSeen = async (memoryId: string) => {
     const seenAt = new Date().toISOString();
-    setMemories((prev) => prev.map((m) => (m.id === memoryId ? { ...m, seenAt: m.seenAt ?? seenAt } : m)));
+    let nextMemories: MemoryRecord[] = [];
+    setMemories((prev) => {
+      nextMemories = prev.map((m) => (m.id === memoryId ? { ...m, seenAt: m.seenAt ?? seenAt } : m));
+      return nextMemories;
+    });
+    if (settings) {
+      void saveCachedFrameState({ settings, memories: nextMemories, savedAt: seenAt });
+    }
     try {
       const res = await fetch("/api/frame/seen", {
         method: "POST",
@@ -274,11 +330,21 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         body: JSON.stringify({ memoryId }),
       });
       if (res.ok) {
+        pendingSeenIdsRef.current.delete(memoryId);
         const json = (await res.json()) as { memory: MemoryRecord };
-        setMemories((prev) => prev.map((m) => (m.id === memoryId ? json.memory : m)));
+        let syncedMemories: MemoryRecord[] = [];
+        setMemories((prev) => {
+          syncedMemories = prev.map((m) => (m.id === memoryId ? json.memory : m));
+          return syncedMemories;
+        });
+        if (settings) {
+          void saveCachedFrameState({ settings, memories: syncedMemories, savedAt: new Date().toISOString() });
+        }
+      } else {
+        pendingSeenIdsRef.current.add(memoryId);
       }
     } catch {
-      // Kept optimistically locally
+      pendingSeenIdsRef.current.add(memoryId);
     }
   };
 

@@ -172,12 +172,16 @@ export function uploadBlobWithProgress(
   url: string,
   blob: Blob,
   contentType: string,
-  onProgress: (pct: number) => void
+  onProgress: (pct: number) => void,
+  cacheControl?: string
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url, true);
     xhr.setRequestHeader("Content-Type", contentType);
+    if (cacheControl) {
+      xhr.setRequestHeader("Cache-Control", cacheControl);
+    }
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && evt.total > 0) {
         onProgress(Math.round((evt.loaded / evt.total) * 100));

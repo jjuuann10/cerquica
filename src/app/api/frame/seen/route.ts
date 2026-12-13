@@ -4,7 +4,7 @@ import { requireFrameOrSender } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 const seenSchema = z.object({
-  memoryId: z.string().min(1),
+  memoryId: z.string().uuid(),
 });
 
 export async function POST(request: Request) {

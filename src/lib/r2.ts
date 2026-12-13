@@ -4,6 +4,7 @@ import type { ServerEnv } from "./env";
 
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 const PHOTO_MIMES: Record<string, string> = {
   "image/webp": "webp",
@@ -49,12 +50,20 @@ export interface R2Service {
     mimeType: string;
     sizeBytes: number;
     includeThumb: boolean;
-  }): Promise<{ uploadUrl: string; key: string; thumbUploadUrl?: string; thumbKey?: string }>;
+  }): Promise<{
+    uploadUrl: string;
+    key: string;
+    cacheControl: string;
+    thumbUploadUrl?: string;
+    thumbKey?: string;
+  }>;
   publishSyncVersion(payload: SyncVersionPayload): Promise<void>;
   deleteKeys(keys: string[]): Promise<void>;
 }
 
-export function createR2Service(env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCESS_KEY_ID" | "R2_SECRET_ACCESS_KEY" | "R2_BUCKET_NAME">): R2Service {
+export function createR2Service(
+  env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCESS_KEY_ID" | "R2_SECRET_ACCESS_KEY" | "R2_BUCKET_NAME">
+): R2Service {
   const client = new S3Client({
     region: "auto",
     endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
@@ -62,7 +71,11 @@ export function createR2Service(env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCES
       accessKeyId: env.R2_ACCESS_KEY_ID,
       secretAccessKey: env.R2_SECRET_ACCESS_KEY,
     },
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
+
+  const signHeaders = new Set(["content-type", "cache-control"]);
 
   return {
     async createPresignedUpload(input) {
@@ -75,12 +88,16 @@ export function createR2Service(env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCES
         Bucket: env.R2_BUCKET_NAME,
         Key: key,
         ContentType: input.mimeType,
-        CacheControl: "public, max-age=31536000, immutable",
+        ContentLength: input.sizeBytes,
+        CacheControl: IMMUTABLE_CACHE_CONTROL,
       });
-      const uploadUrl = await getSignedUrl(client, putMedia, { expiresIn: 600 });
+      const uploadUrl = await getSignedUrl(client, putMedia, {
+        expiresIn: 600,
+        signableHeaders: signHeaders,
+      });
 
       if (!input.includeThumb) {
-        return { uploadUrl, key };
+        return { uploadUrl, key, cacheControl: IMMUTABLE_CACHE_CONTROL };
       }
 
       const thumbKey = `thumbs/${id}.jpg`;
@@ -88,11 +105,14 @@ export function createR2Service(env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCES
         Bucket: env.R2_BUCKET_NAME,
         Key: thumbKey,
         ContentType: "image/jpeg",
-        CacheControl: "public, max-age=31536000, immutable",
+        CacheControl: IMMUTABLE_CACHE_CONTROL,
       });
-      const thumbUploadUrl = await getSignedUrl(client, putThumb, { expiresIn: 600 });
+      const thumbUploadUrl = await getSignedUrl(client, putThumb, {
+        expiresIn: 600,
+        signableHeaders: signHeaders,
+      });
 
-      return { uploadUrl, key, thumbUploadUrl, thumbKey };
+      return { uploadUrl, key, cacheControl: IMMUTABLE_CACHE_CONTROL, thumbUploadUrl, thumbKey };
     },
 
     async publishSyncVersion(payload) {

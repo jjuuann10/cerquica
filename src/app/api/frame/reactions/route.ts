@@ -6,7 +6,7 @@ import { getRuntime } from "@/lib/runtime";
 
 const reactionSchema = z.object({
   kind: z.enum(["miss_you", "heart"]),
-  memoryId: z.string().min(1).nullable().optional(),
+  memoryId: z.string().uuid().nullable().optional(),
   fromMember: z.string().trim().max(40).nullable().optional(),
 });
 
