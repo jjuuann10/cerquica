@@ -15,7 +15,7 @@
 
 ### Alcance MVP (Navidad 2026)
 - **Incluye:**
-  - Vista Marco (`/marco`) a pantalla completa: carta de estreno navideña, modo cuadro limpio (fotos, vídeos con sonido, notas tipo postal), fondo difuminado para fotos verticales, aviso discreto *"Nuevo de Juan"* con estado visto, nota *"Al despertar"*, galería táctil por meses y tipo, **globo terráqueo interactivo 3D** con pines clicables en cada sitio visitado para ver sus fotos/vídeos/notas, botón *"❤️ Te echo de menos"*, cuenta atrás al reencuentro, tiempo actual en la ciudad de Erasmus, modo fijo/rodando, modo noche y caché offline.
+  - Vista Marco (`/marco`) a pantalla completa: carta de estreno navideña (releíble desde el menú), modo cuadro limpio (fotos y vídeos con pie de foto visible, notas tipo postal), fondo difuminado para fotos verticales, **pantalla de regalo acumulativa (*"Juan os ha mandado algo"*)** que retiene el marco hasta abrir y ver todas las novedades en orden, **postal de cuenta atrás intercalada periódicamente** en el propio slideshow, menú oculto por gesto `swipe up` con galería táctil por meses/tipo, **globo terráqueo interactivo 3D** con pines clicables, botón *"❤️ Te echo de menos"*, tiempo actual en la ciudad de Erasmus, modo fijo/rodando, modo noche y caché offline.
   - Vista Emisor (`/enviar`) PWA mobile-first: subida ultrarrápida de fotos (con compresión en cliente) y vídeos (directo a R2 con progreso), envío de notas tipo postal, **selector/autocompletado de ciudad** (con ubicaciones recientes) para situar cada recuerdo en el globo, historial con indicador de visto/pendiente, edición/borrado/fijado de recuerdos, panel de configuración del marco y recepción de avisos de *"❤️ Te echo de menos"*.
 - **Fuera de alcance en v1 (YAGNI):**
   - Chat bidireccional o subida de fotos por parte de la familia.
@@ -48,7 +48,7 @@ src/
 │   ├── page.tsx                    # Redirección según sesión (marco → /marco, emisor → /enviar)
 │   ├── marco/
 │   │   ├── page.tsx                # Vista Marco (Server shell + cliente kiosko)
-│   │   └── components/             # CartaEstreno, VisorCuadro, ControlesMarco, GaleriaMarco, GloboInteractivo, ModoNoche
+│   │   └── components/             # CartaEstreno, RegaloPendiente, VisorCuadro, PostalCuentaAtras, ControlesMarco, GaleriaMarco, GloboInteractivo, ModoNoche
 │   ├── enviar/
 │   │   ├── page.tsx                # Vista Emisor (3 pestañas: Subir, Nota, Marco)
 │   │   ├── login/page.tsx          # Acceso con contraseña maestra de Juan
@@ -172,13 +172,18 @@ Para no agotar las horas de cómputo gratuitas de Neon manteniendo la BD despier
    - Ocupa el 100 % de la pantalla sin barras ni botones fijos.
    - **Fotos horizontales:** encuadre completo con ligera transición *crossfade* (`700 ms`) cada `slideshow_interval_sec` segundos (por defecto 25 s).
    - **Fotos verticales:** centradas a tamaño completo sobre una copia muy desenfocada y oscurecida de la misma foto (sin franjas negras).
-   - **Pie de foto:** si la foto tiene `caption` o `location`, aparece abajo a la izquierda como pequeña tarjetita de papel crema translúcido ligeramente inclinada (`-0.8°`), sobre un velo degradado inferior muy sutil.
-   - **Vídeos:** en reposo se muestran reproduciéndose **silenciados en bucle** con un pequeño icono discreto de altavoz en la esquina. Un toque sobre el vídeo lo reinicia desde `0:00` **con sonido completo** y pausa el avance automático hasta que termina.
+   - **Pie de foto siempre visible (en fotos y vídeos):** siempre que un recuerdo tenga `caption` (pie de foto) y/o `location`, aparece automáticamente sobre la imagen o vídeo en la parte inferior como una tarjetita cálida de papel crema ligeramente inclinada (`-0.8°`) sobre un velo degradado sutil, legible desde lejos sin necesidad de tocar nada. Si no lleva texto ni ubicación, la imagen se muestra completamente limpia.
+   - **Vídeos:** en reposo se muestran reproduciéndose **silenciados en bucle** con un pequeño icono discreto de altavoz en la esquina (y su pie de foto si tiene). Un toque sobre el vídeo lo reinicia desde `0:00` **con sonido completo** y pausa el avance automático hasta que termina.
    - **Notas de texto puras:** postal grande en papel crema centrada sobre fondo cálido, con fecha, ubicación opcional y firma *"— Juan"*.
+   - **Cuenta atrás periódica en el propio cuadro (sin abrir el menú):** si `return_date` está configurada y es hoy o futura, cada **5 recuerdos** del slideshow se intercala automáticamente durante `12 s` una postal cálida de pantalla completa con los días que faltan para volver (*"Faltan X días para volver a casa"* / *"¡Hoy vuelvo a casa!"*) y la ciudad del Erasmus.
 
-3. **Prioridad de novedades y *"Nota al despertar"*:**
-   - **Nota al despertar:** si existe una nota con `for_morning = true` y `seen_at === null`, al salir del horario nocturno (`night_end`) se muestra destacada como tarjeta de *"Buenos días"* hasta que alguien toca *"Leído"*.
-   - **Recuerdo nuevo:** cuando entra una foto, vídeo o nota con `seen_at === null` (fuera de modo noche), el marco salta inmediatamente a ese recuerdo y muestra una etiqueta cálida *"Nuevo de Juan"* en la esquina superior derecha hasta que se interactúa con él (momento en que llama a `POST /api/frame/seen`).
+3. **Cola acumulativa de regalos (*"Juan os ha mandado algo"*):**
+   - Siempre que existan uno o más recuerdos con `seen_at === null` (fuera del horario nocturno y una vez abierta la carta de estreno), el marco **interrumpe el Modo Cuadro normal y bloquea la vuelta al slideshow hasta que se hayan visto todos**.
+   - **Pantalla de regalo cerrado:** muestra una ilustración cálida de paquete/regalo con lazo y una etiqueta destacada que dice **"Juan os ha mandado algo"** (con un indicador debajo cuando se acumulan varios, p. ej. *"3 recuerdos nuevos por abrir"*).
+   - **Apertura uno a uno en orden cronológico (FIFO):** al tocar el regalo, se abre el primer recuerdo pendiente (en el orden exacto en que Juan los envió, para respetar secuencias tipo foto + explicación + vídeo). Si es vídeo, se reproduce directamente **con sonido**.
+   - **Avance obligatorio de la cola:** cada recuerdo abierto muestra un botón grande y claro abajo (**"Abrir siguiente (quedan X)"** o, si es el último, **"¡Todo visto! Volver al marco"**). Al pulsarlo, marca ese recuerdo como visto (`POST /api/frame/seen`).
+   - **Acumulación en vivo:** si Juan manda otra foto, vídeo o nota mientras hay regalos sin abrir, se añade al final de la cola y actualiza el contador. El marco **solo vuelve al Modo Cuadro normal cuando `unreadCount === 0`**.
+   - **Envíos nocturnos ("al despertar"):** lo que Juan mande durante el horario nocturno (o marcado con `for_morning = true`) espera en silencio mientras la pantalla duerme y recibe a la familia por la mañana como pantalla de regalo (*"Buenos días · Juan os ha mandado algo"*).
 
 4. **Gesto específico para abrir el menú (`swipe up`):**
    - **Abrir el menú:** **deslizar hacia arriba** (`swipe up`, recorrido ≥ 60 px en vertical) abre el cajón/menú de Cerquica por encima del cuadro.
@@ -332,7 +337,7 @@ CREATE TABLE push_subscriptions (
 
 ### Pruebas automatizadas (`vitest`)
 1. **Lógica pura del marco (`src/lib/frame-logic.test.ts`):**
-   - Selección de recuerdo activo: prioridad de `welcome_opened_at === null` → nota `for_morning` no vista al despertar → recuerdo más reciente no visto → foto fijada (`album_mode = pinned`) → rotación circular en `slideshow`.
+   - Máquina de estados de pantalla del marco: prioridad de `welcome_opened_at === null` → modo noche → **cola acumulativa de regalos** (`seen_at === null` en orden FIFO, bloqueando la vuelta al modo normal hasta que la cola queda vacía) → modo fijo (`pinned`) → slideshow circular con **intercalación de la postal de cuenta atrás cada 5 recuerdos**.
    - Evaluación de horario nocturno en `Europe/Madrid` (incluyendo cruce de medianoche `23:00` → `08:00` y horarios dentro del mismo día).
    - Cálculo de días restantes para `return_date` (futuro, hoy, pasado, `null`).
 2. **Autenticación y seguridad (`src/lib/auth.test.ts`):**
@@ -347,9 +352,9 @@ CREATE TABLE push_subscriptions (
    - Reacciones (`/api/frame/reactions`) verificando guardado y throttle de 60 s en notificaciones.
 
 ### Verificación manual previa a Navidad
-1. Subir desde el móvil: 1 foto horizontal, 1 foto vertical, 1 vídeo con sonido y 1 nota, asignándoles al menos 2 ubicaciones distintas desde el autocompletado.
-2. Confirmar que el marco (tablet Lenovo) detecta el contenido nuevo en <30 s sin recargar manualmente y muestra el sello *"Nuevo de Juan"*.
-3. Comprobar vídeo con sonido al tocar, fondo difuminado en foto vertical, navegación en galería y **globo terráqueo interactivo** (girar con el dedo, hacer zoom, pulsar un puntito y abrir las fotos/vídeos de esa ciudad).
+1. Subir desde el móvil: 1 foto horizontal con pie de foto, 1 foto vertical, 1 vídeo con sonido y 1 nota, asignándoles al menos 2 ubicaciones distintas desde el autocompletado.
+2. Confirmar que el marco (tablet Lenovo) detecta las novedades en <30 s, cambia automáticamente a la pantalla de regalo **"Juan os ha mandado algo"** con el contador acumulado (4 recuerdos), y **no vuelve al Modo Cuadro normal** hasta abrirlos y confirmarlos todos en orden.
+3. Comprobar en Modo Cuadro: pie de foto visible sobre fotos/vídeos, fondo difuminado en foto vertical, intercalación periódica de la postal de cuenta atrás sin tocar nada, menú mediante `swipe up`, navegación en galería, releer la carta y **globo terráqueo interactivo** (girar con el dedo, hacer zoom, pulsar un puntito y abrir las fotos/vídeos de esa ciudad).
 4. Desconectar el Wi-Fi de la tablet y confirmar que el slideshow, las fotos y el globo terráqueo siguen funcionando sin errores.
 5. Pulsar *"❤️ Te echo de menos"* en la tablet y comprobar que llega la notificación al móvil de Juan.
 6. Pulsar *"Reiniciar carta de estreno"* desde `/enviar` para dejar el sobre navideño listo antes de envolver el marco.
