@@ -15,8 +15,8 @@
 
 ### Alcance MVP (Navidad 2026)
 - **Incluye:**
-  - Vista Marco (`/marco`) a pantalla completa: carta de estreno navideña, modo cuadro limpio (fotos, vídeos con sonido, notas tipo postal), fondo difuminado para fotos verticales, aviso discreto *"Nuevo de Juan"* con estado visto, nota *"Al despertar"*, galería táctil por meses y tipo, botón *"❤️ Te echo de menos"*, cuenta atrás al reencuentro, tiempo actual en la ciudad de Erasmus, modo fijo/rodando, modo noche y caché offline.
-  - Vista Emisor (`/enviar`) PWA mobile-first: subida ultrarrápida de fotos (con compresión en cliente) y vídeos (directo a R2 con progreso), envío de notas tipo postal, historial con indicador de visto/pendiente, edición/borrado/fijado de recuerdos, panel de configuración del marco y recepción de avisos de *"❤️ Te echo de menos"*.
+  - Vista Marco (`/marco`) a pantalla completa: carta de estreno navideña, modo cuadro limpio (fotos, vídeos con sonido, notas tipo postal), fondo difuminado para fotos verticales, aviso discreto *"Nuevo de Juan"* con estado visto, nota *"Al despertar"*, galería táctil por meses y tipo, **globo terráqueo interactivo 3D** con pines clicables en cada sitio visitado para ver sus fotos/vídeos/notas, botón *"❤️ Te echo de menos"*, cuenta atrás al reencuentro, tiempo actual en la ciudad de Erasmus, modo fijo/rodando, modo noche y caché offline.
+  - Vista Emisor (`/enviar`) PWA mobile-first: subida ultrarrápida de fotos (con compresión en cliente) y vídeos (directo a R2 con progreso), envío de notas tipo postal, **selector/autocompletado de ciudad** (con ubicaciones recientes) para situar cada recuerdo en el globo, historial con indicador de visto/pendiente, edición/borrado/fijado de recuerdos, panel de configuración del marco y recepción de avisos de *"❤️ Te echo de menos"*.
 - **Fuera de alcance en v1 (YAGNI):**
   - Chat bidireccional o subida de fotos por parte de la familia.
   - Integraciones de música en directo (Spotify/ListenBrainz), hábitos, calendario de Adviento o lienzo de dibujo.
@@ -33,7 +33,8 @@
 | **Base de datos** | **Neon (Postgres)** + **Drizzle ORM** (`@neondatabase/serverless`) | Postgres serverless gratuito con esquema tipado y migraciones versionadas. |
 | **Almacenamiento multimedia** | **Cloudflare R2** (`@aws-sdk/client-s3` + presigned URLs) | 10 GB gratis + **0 € de egress** (crítico para fotos, vídeos y sincronización continua). |
 | **Validación** | **Zod** | Validación estricta de todos los payloads de API y variables de entorno. |
-| **Tiempo Erasmus** | **Open-Meteo** (API pública sin clave) | Consulta ligera en servidor cacheada 30 min. |
+| **Tiempo y geocodificación** | **Open-Meteo** (Forecast + Geocoding, sin clave) | Consulta ligera de tiempo (cacheada 30 min) y autocompletado de ciudades para el globo. |
+| **Globo terráqueo 3D** | **`d3-geo` (`geoOrthographic`) + `topojson-client` + `world-atlas` (`countries-110m`) sobre `<canvas>` 2D** | ~50 KB, **100 % offline**, 60 fps en tablets de 3 GB RAM sin fugas de contexto WebGL, estética de atlas cálido acorde al marco. |
 | **Notificaciones a Juan** | **Web Push (VAPID)** + **Telegram Bot** (opcional por env) | Aviso inmediato cuando pulsan *"❤️ Te echo de menos"*. |
 | **Pruebas** | **Vitest** | Tests unitarios de lógica de dominio y tests de rutas API. |
 
@@ -47,11 +48,11 @@ src/
 │   ├── page.tsx                    # Redirección según sesión (marco → /marco, emisor → /enviar)
 │   ├── marco/
 │   │   ├── page.tsx                # Vista Marco (Server shell + cliente kiosko)
-│   │   └── components/             # CartaEstreno, VisorCuadro, ControlesMarco, GaleriaMarco, ModoNoche
+│   │   └── components/             # CartaEstreno, VisorCuadro, ControlesMarco, GaleriaMarco, GloboInteractivo, ModoNoche
 │   ├── enviar/
 │   │   ├── page.tsx                # Vista Emisor (3 pestañas: Subir, Nota, Marco)
 │   │   ├── login/page.tsx          # Acceso con contraseña maestra de Juan
-│   │   └── components/             # FormularioMedia, FormularioNota, PanelMarco, HistorialRecuerdos
+│   │   └── components/             # FormularioMedia, FormularioNota, SelectorUbicacion, PanelMarco, HistorialRecuerdos
 │   └── api/
 │       ├── auth/
 │       │   ├── login/route.ts      # POST login emisor
@@ -68,6 +69,7 @@ src/
 │           ├── upload-url/route.ts # POST genera Presigned PUT URLs en R2 (media + thumb)
 │           ├── memories/route.ts   # GET listado + POST crear recuerdo (actualiza sync/version.json)
 │           ├── memories/[id]/route.ts # PATCH editar pie/ubicación + DELETE (borra DB y objetos R2)
+│           ├── geocode/route.ts    # GET autocompletado de ciudades (Open-Meteo Geocoding)
 │           ├── settings/route.ts   # GET/PATCH configuración del marco y reinicio de carta
 │           ├── reactions/route.ts  # GET historial reciente de ❤️
 │           └── push/route.ts       # POST/DELETE suscripción Web Push
@@ -79,8 +81,9 @@ src/
 │   ├── auth.ts                     # Firma/verificación HMAC-SHA256 de cookies, timingSafeEqual
 │   ├── r2.ts                       # Cliente S3 para R2, presigned URLs, borrado, publishSyncVersion
 │   ├── notifications.ts            # Envío Web Push (web-push) + Telegram Bot + throttle 60 s
-│   ├── weather.ts                  # Cliente Open-Meteo + mapeo WMO a icono/texto español
+│   ├── weather.ts                  # Cliente Open-Meteo (tiempo + geocoding) y mapeo WMO a español
 │   ├── frame-logic.ts              # Lógica pura: siguiente recuerdo, prioridad no vistos, nota al despertar, modo noche, cuenta atrás
+│   ├── globe-logic.ts              # Lógica pura: agrupación de recuerdos por lugar/coordenadas y distancia desde casa
 │   ├── media-client.ts             # Compresión de fotos + extracción de thumbnail de vídeo en navegador
 │   └── offline-store.ts            # Persistencia IndexedDB de metadatos para modo offline
 public/
@@ -181,32 +184,44 @@ Para no agotar las horas de cómputo gratuitas de Neon manteniendo la BD despier
    - **Franja superior discreta:** cuenta atrás *"Faltan X días para volver a casa"* (solo si `return_date` es futura; el día 0 dice *"¡Hoy vuelvo a casa!"*) + píldora del tiempo en la ciudad de Erasmus (`icono · 4 °C · Cracovia`).
    - **Franja inferior de acciones grandes:**
      - **❤️ Te echo de menos** (animación de corazones suaves + confirmación *"Aviso enviado a Juan"*).
+     - **🌍 Mapa** (abre el globo terráqueo interactivo).
      - **Galería** (abre el modal de rejilla).
      - **Fijar esta foto / Seguir pasando** (cambia `album_mode` entre `pinned` y `slideshow`).
      - **Escuchar / Silenciar** (solo cuando el recuerdo actual es vídeo).
    - **Gestos directos en modo cuadro:** deslizar izquierda/derecha avanza o retrocede manualmente y marca el recuerdo actual como visto.
 
-5. **Galería táctil:**
+5. **Globo terráqueo interactivo (`GloboInteractivo`):**
+   - **Estética de atlas de papel cálido (100 % offline):** renderizado en `<canvas>` 2D con `d3-geo` (`geoOrthographic`) + `world-atlas` empaquetado localmente (sin WebGL, 60 fps fluidos en la Lenovo de 3 GB RAM y cero dependencia de mapas externos).
+   - **Interacción táctil directa:**
+     - Arrastrar con un dedo gira la esfera en 360° con inercia suave.
+     - Pellizco (pinch-to-zoom) y botones grandes **`+` / `−` / `Europa`** para acercar y alejar cómodamente.
+   - **Marcadores y rutas:**
+     - Cada lugar donde Juan tiene recuerdos aparece como un **puntito luminoso terracota** con contador discreto (agrupando recuerdos cercanos a <15 km).
+     - Si está configurada la ciudad de casa (`home_city`), aparece un puntito dorado de *"Casa"* unido mediante **arcos punteados suaves** a los destinos visitados.
+   - **Ver recuerdos de un sitio:**
+     - Al pulsar un puntito en el globo (o elegir una ciudad en la **tira lateral/inferior de destinos** — que además hace girar el globo suavemente hasta ese sitio), se abre un panel con todas las fotos, vídeos con sonido y notas de ese lugar (p. ej. *"Praga · 8 recuerdos · a 2.150 km de casa"*). Tocar cualquiera lo abre a pantalla completa.
+
+6. **Galería táctil:**
    - Agrupada por mes (*"Diciembre 2026"*, *"Enero 2027"*…) en rejilla limpia de 3–4 columnas.
    - Filtros grandes arriba: `Todo`, `Fotos`, `Vídeos`, `Notas`.
    - Tocar cualquier tarjeta cierra la galería y abre ese recuerdo en el visor.
 
-6. **Modo noche:**
+7. **Modo noche:**
    - Entre `night_start` y `night_end` (evaluado siempre en zona `Europe/Madrid`), la vista pasa a pantalla negra casi apagada (`#050404`) pausando vídeos y polling frecuente; un toque muestra la hora con brillo muy bajo durante 5 s. En paralelo, Fully Kiosk Browser apaga físicamente la retroiluminación de la tablet en ese horario.
 
 ### 5.2 Vista Emisor (`/enviar`)
 Diseñada *mobile-first* con 3 pestañas fijas abajo:
 
 1. **Subir (Foto / Vídeo):**
-   - Selector nativo del carrete (imagen o vídeo), previsualización inmediata, campo de pie de foto (máx. 280 caracteres) y ubicación opcional (recuerda la última usada, ej. ciudad del Erasmus).
+   - Selector nativo del carrete (imagen o vídeo), previsualización inmediata, campo de pie de foto (máx. 280 caracteres) y **selector de ubicación** con autocompletado de ciudades (`/api/sender/geocode`) + chips de las **últimas ubicaciones usadas** (guarda `location`, `location_lat` y `location_lon` para que el recuerdo aparezca automáticamente en el globo).
    - Botón grande *"Enviar al marco"* con barra de progreso real (subida a R2 + guardado) y confirmación visual.
 2. **Nota:**
-   - Tarjeta tipo postal para escribir un mensaje (máx. 600 caracteres).
+   - Tarjeta tipo postal para escribir un mensaje (máx. 600 caracteres), con el mismo selector opcional de ubicación para el globo.
    - Interruptor *"Mostrar al despertar"* (se pre-activa automáticamente si en España es horario nocturno).
 3. **Marco (Historial + Control):**
    - **Estado en vivo:** última conexión del marco (*"En línea · visto hace 2 min"*), si ya abrieron la carta de estreno, y los últimos avisos de *"❤️ Te echo de menos"* recibidos.
-   - **Historial de recuerdos:** lista cronológica con insignia `Visto` / `Pendiente`, acciones para editar pie de foto, fijar en el marco o eliminar (con confirmación; borra también los archivos en R2).
-   - **Ajustes del marco:** fecha de vuelta a casa, ciudad del Erasmus (resuelve automáticamente `erasmus_lat`/`erasmus_lon` en servidor usando la API gratuita de geocodificación de Open-Meteo al guardar), intervalo del slideshow, horario nocturno, editor de carta de estreno + botón *"Reiniciar carta"*, y botón *"Activar notificaciones en este móvil"* (Web Push).
+   - **Historial de recuerdos:** lista cronológica con insignia `Visto` / `Pendiente`, acciones para editar pie de foto/ubicación, fijar en el marco o eliminar (con confirmación; borra también los archivos en R2).
+   - **Ajustes del marco:** fecha de vuelta a casa, ciudad del Erasmus y **ciudad de casa** (ambas resuelven automáticamente sus coordenadas en servidor mediante Open-Meteo Geocoding al guardar), intervalo del slideshow, horario nocturno, editor de carta de estreno + botón *"Reiniciar carta"*, y botón *"Activar notificaciones en este móvil"* (Web Push).
 
 ---
 
@@ -218,6 +233,8 @@ CREATE TABLE memories (
   type TEXT NOT NULL CHECK (type IN ('photo', 'video', 'note')),
   caption TEXT,
   location TEXT,
+  location_lat DOUBLE PRECISION,
+  location_lon DOUBLE PRECISION,
   media_key TEXT,
   thumb_key TEXT,
   mime_type TEXT,
@@ -254,6 +271,9 @@ CREATE TABLE frame_settings (
   erasmus_city TEXT NOT NULL DEFAULT 'Erasmus',
   erasmus_lat DOUBLE PRECISION,
   erasmus_lon DOUBLE PRECISION,
+  home_city TEXT,
+  home_lat DOUBLE PRECISION,
+  home_lon DOUBLE PRECISION,
   night_start TEXT NOT NULL DEFAULT '23:00',
   night_end TEXT NOT NULL DEFAULT '08:00',
   welcome_letter TEXT NOT NULL DEFAULT 'A partir de hoy, esta es vuestra ventana a mi Erasmus. Cada vez que miréis el marco, estaré un poco más cerquica.',
@@ -312,18 +332,20 @@ CREATE TABLE push_subscriptions (
    - Cálculo de días restantes para `return_date` (futuro, hoy, pasado, `null`).
 2. **Autenticación y seguridad (`src/lib/auth.test.ts`):**
    - Firma y verificación HMAC-SHA256 de cookies, rechazo de firmas manipuladas y tokens expirados, comparación segura de `FRAME_PAIR_SECRET` y `SENDER_PASSWORD`.
-3. **Tiempo (`src/lib/weather.test.ts`):**
-   - Transformación de respuesta real de Open-Meteo a icono y descripción en español, manejo de timeout/error devolviendo `null`.
-4. **Rutas API (`src/app/api/**/*.test.ts`):**
+3. **Globo terráqueo (`src/lib/globe-logic.test.ts`):**
+   - Agrupación de recuerdos con coordenadas en pines por ciudad/proximidad (<15 km), exclusión limpia de recuerdos sin coordenadas y cálculo de distancia en km desde `home_lat`/`home_lon` (fórmula de Haversine).
+4. **Tiempo y geocodificación (`src/lib/weather.test.ts`):**
+   - Transformación de respuesta real de Open-Meteo a icono y descripción en español, parseo de resultados de geocodificación y manejo de timeout/error devolviendo `null`.
+5. **Rutas API (`src/app/api/**/*.test.ts`):**
    - Emparejamiento (`/api/auth/pair`), login (`/api/auth/login`), protección de endpoints sin cookie (`401`).
-   - Creación/edición/borrado de recuerdos verificando validación Zod, incremento de `sync_version` y publicación de `sync/version.json` (con R2 mockeado).
+   - Creación/edición/borrado de recuerdos verificando validación Zod (incluidas coordenadas opcionales), incremento de `sync_version` y publicación de `sync/version.json` (con R2 mockeado).
    - Reacciones (`/api/frame/reactions`) verificando guardado y throttle de 60 s en notificaciones.
 
 ### Verificación manual previa a Navidad
-1. Subir desde el móvil: 1 foto horizontal, 1 foto vertical, 1 vídeo con sonido y 1 nota.
+1. Subir desde el móvil: 1 foto horizontal, 1 foto vertical, 1 vídeo con sonido y 1 nota, asignándoles al menos 2 ubicaciones distintas desde el autocompletado.
 2. Confirmar que el marco (tablet Lenovo) detecta el contenido nuevo en <30 s sin recargar manualmente y muestra el sello *"Nuevo de Juan"*.
-3. Comprobar vídeo con sonido al tocar, fondo difuminado en foto vertical y navegación en galería.
-4. Desconectar el Wi-Fi de la tablet y confirmar que el slideshow y las fotos siguen funcionando sin errores.
+3. Comprobar vídeo con sonido al tocar, fondo difuminado en foto vertical, navegación en galería y **globo terráqueo interactivo** (girar con el dedo, hacer zoom, pulsar un puntito y abrir las fotos/vídeos de esa ciudad).
+4. Desconectar el Wi-Fi de la tablet y confirmar que el slideshow, las fotos y el globo terráqueo siguen funcionando sin errores.
 5. Pulsar *"❤️ Te echo de menos"* en la tablet y comprobar que llega la notificación al móvil de Juan.
 6. Pulsar *"Reiniciar carta de estreno"* desde `/enviar` para dejar el sobre navideño listo antes de envolver el marco.
 
