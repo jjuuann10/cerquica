@@ -14,9 +14,10 @@
 - **Portabilidad:** la aplicación es 100 % web/PWA; si en el futuro se migra a una Raspberry Pi con Chromium en modo kiosko, el software funciona sin cambios.
 
 ### Preparación Open Source (desde el día 1)
-- **Cero datos personales hardcodeados:** ningún nombre propio (*"Juan"*), ciudad (*"Cracovia"*), fecha o mensaje aparece fijo en el código. Todos salen de `frame_settings` (`sender_name`, `recipient_label`, `erasmus_city`, `home_city`, `welcome_letter`) o variables de entorno.
+- **Cero datos personales hardcodeados:** ningún nombre propio, ciudad, fecha o mensaje aparece fijo en el código. Todos salen de `frame_settings` (`sender_name`, `recipient_label`, `family_members`, `erasmus_city`, `home_city`, `welcome_letter`, `setup_completed`) o variables de entorno.
+- **Asistente de configuración inicial (cuestionario en 4 pasos):** la primera vez que se abre `/enviar` (`setup_completed === false`), la PWA guía en 4 pantallas para configurar tu nombre, los miembros de tu familia, tu ciudad actual, la ciudad de casa, la fecha de vuelta opcional, la carta de estreno, el horario nocturno y el enlace/código de emparejamiento de la tablet.
 - **Texto dinámico:** la etiqueta de regalo usa `${sender_name} os ha mandado algo` (por defecto `sender_name = 'Tu persona'`), las firmas de notas usan `— ${sender_name}` y las pantallas nunca exponen secretos ni datos privados.
-- **Documentación y licencia:** incluir `LICENSE` (MIT), `.env.example` documentado con cada variable y un `README.md` con guía paso a paso para desplegar tu propia instancia en Vercel + Neon + Cloudflare R2 y configurar una tablet Android en modo kiosko.
+- **Idioma v1 y documentación:** interfaz en español (código y textos limpios para internacionalizar después), licencia `LICENSE` (MIT), `.env.example` documentado y `README.md` con guía paso a paso para Vercel + Neon + Cloudflare R2 + tablet Android en modo kiosko.
 
 ### Alcance MVP (Navidad 2026)
 - **Incluye:**
@@ -40,7 +41,7 @@
 | **Validación** | **Zod** | Validación estricta de todos los payloads de API y variables de entorno. |
 | **Tiempo y geocodificación** | **Open-Meteo** (Forecast + Geocoding, sin clave) | Consulta ligera de tiempo (cacheada 30 min) y autocompletado de ciudades para el globo. |
 | **Globo terráqueo 3D** | **`d3-geo` (`geoOrthographic`) + `topojson-client` + `world-atlas` (`countries-110m`) sobre `<canvas>` 2D** | ~50 KB, **100 % offline**, 60 fps en tablets de 3 GB RAM sin fugas de contexto WebGL, estética de atlas cálido acorde al marco. |
-| **Notificaciones a Juan** | **Web Push (VAPID)** + **Telegram Bot** (opcional por env) | Aviso inmediato cuando pulsan *"❤️ Te echo de menos"*. |
+| **Notificaciones al emisor** | **Web Push nativo (VAPID)** | Aviso inmediato en la PWA cuando pulsan *"❤️ Te echo de menos"* (con aviso de ayuda para instalar la PWA en iOS). |
 | **Pruebas** | **Vitest** | Tests unitarios de lógica de dominio y tests de rutas API. |
 
 ### Mapa de módulos del proyecto
@@ -272,6 +273,7 @@ CREATE TABLE reactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   memory_id UUID REFERENCES memories(id) ON DELETE SET NULL,
   kind TEXT NOT NULL CHECK (kind IN ('miss_you', 'heart')),
+  from_member TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -281,6 +283,8 @@ CREATE TABLE frame_settings (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   sender_name TEXT NOT NULL DEFAULT 'Tu persona',
   recipient_label TEXT NOT NULL DEFAULT 'casa',
+  family_members JSONB NOT NULL DEFAULT '[]'::jsonb,
+  setup_completed BOOLEAN NOT NULL DEFAULT FALSE,
   album_mode TEXT NOT NULL DEFAULT 'slideshow' CHECK (album_mode IN ('slideshow', 'pinned')),
   pinned_memory_id UUID REFERENCES memories(id) ON DELETE SET NULL,
   slideshow_interval_sec INTEGER NOT NULL DEFAULT 25 CHECK (slideshow_interval_sec BETWEEN 8 AND 600),

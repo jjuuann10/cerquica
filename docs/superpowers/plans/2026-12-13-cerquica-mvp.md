@@ -13,7 +13,9 @@
 ## Global Constraints
 
 - **Node / Package Manager:** Node `>=20` (tested on `v24.13.0`), `npm`.
-- **Open-Source Cleanliness:** Zero hardcoded personal names, cities, dates, or secrets anywhere in source code. Every personal string comes from `frame_settings` (`sender_name`, `recipient_label`, `erasmus_city`, `home_city`, `welcome_letter`) or environment variables.
+- **Open-Source Cleanliness:** Zero hardcoded personal names, cities, dates, or secrets anywhere in source code. Every personal string comes from `frame_settings` (`sender_name`, `recipient_label`, `family_members`, `erasmus_city`, `home_city`, `welcome_letter`, `setup_completed`) or environment variables. First launch of `/enviar` (`setup_completed === false`) walks the owner through a 4-step onboarding questionnaire (names & family members → current city, home city & optional return date → welcome letter & night hours → tablet pairing link/code).
+- **Notifications:** Native Web Push (VAPID) only — no Telegram Bot code or env vars. Include a short iOS reminder to install the PWA to Home Screen before enabling push.
+- **Family Members on "Miss You":** `frame_settings.family_members` (string[]) lets `/marco` display big name buttons when tapping ❤️ (recording `reactions.from_member` and sending `"❤️ <Name> te echa de menos"` via Web Push); if `family_members` is empty, ❤️ sends immediately without asking who tapped.
 - **Target Hardware:** Lenovo Tab M10 3rd Gen (10.1" IPS `1920×1200`, 3 GB RAM, Android 12+, Fully Kiosk Browser). No WebGL for the 3D globe — strictly 2D `<canvas>` with `d3-geo` + bundled `world-atlas/countries-110m.json`.
 - **Typography & Palette:** Self-hosted via `next/font/google`: `Fraunces` (editorial serif/italic for letters, notes, countdown) and `Plus Jakarta Sans` (UI). Colors: frame canvas `#161211`, paper `#FBF6EE`, paper border `#E7DBC8`, ink `#3B2A2E`, muted ink `#7A6569`, terracotta accent `#C8636B`.
 - **Captions on Media:** Direct warm-white text in the bottom-right corner over a soft dark `radial-gradient` corner vignette — no opaque card/box over photos or videos.
@@ -139,7 +141,7 @@ git commit -m "chore: scaffold Next.js PWA foundation, env validation, and MIT l
 **Interfaces:**
 - Consumes: `getServerEnv` from `src/lib/env.ts`
 - Produces:
-  - Drizzle tables: `memories`, `reactions`, `frameSettings`, `pushSubscriptions`
+  - Drizzle tables: `memories`, `reactions` (with `from_member TEXT`), `frameSettings` (with `family_members JSONB DEFAULT '[]'` and `setup_completed BOOLEAN DEFAULT FALSE`), `pushSubscriptions`
   - Types: `MemoryRecord`, `NewMemoryInput`, `ReactionRecord`, `FrameSettingsRecord`, `UpdateSettingsInput`, `PushSubscriptionRecord`
   - Interface `CerquicaRepository` + `createDbRepository(db)` + `createInMemoryRepository()` (for fast isolated API tests):
     - `getSettings(): Promise<FrameSettingsRecord>`
@@ -152,7 +154,7 @@ git commit -m "chore: scaffold Next.js PWA foundation, env validation, and MIT l
     - `markMemorySeen(id: string): Promise<MemoryRecord | null>`
     - `markWelcomeOpened(): Promise<FrameSettingsRecord>`
     - `touchFrameLastSeen(): Promise<void>`
-    - `createReaction(input: { kind: "miss_you" | "heart"; memoryId?: string | null }): Promise<ReactionRecord>`
+    - `createReaction(input: { kind: "miss_you" | "heart"; memoryId?: string | null; fromMember?: string | null }): Promise<ReactionRecord>`
     - `listRecentReactions(limit?: number): Promise<ReactionRecord[]>`
     - `tryClaimPushSlot(cooldownSeconds: number): Promise<boolean>`
     - `upsertPushSubscription(sub: { endpoint: string; p256dh: string; auth: string; userAgent?: string | null }): Promise<void>`
@@ -423,7 +425,7 @@ git commit -m "feat(auth): add HMAC cookie sessions, frame pairing flow, and mid
     - `createPresignedUpload(input: { kind: "photo" | "video"; mimeType: string; sizeBytes: number; includeThumb: boolean }): Promise<{ uploadUrl: string; key: string; thumbUploadUrl?: string; thumbKey?: string }>`
     - `publishSyncVersion(payload: { version: number; latestMemoryId: string | null; updatedAt: string }): Promise<void>` (writes `sync/version.json` with `Cache-Control: no-store`)
     - `deleteKeys(keys: string[]): Promise<void>` (best-effort, logs on error without throwing)
-  - `notifyMissYou(repo: CerquicaRepository, input: { senderName: string; recipientLabel: string; caption?: string | null }, deps?: NotificationDeps): Promise<{ notified: boolean; throttled: boolean }>` (60 s cooldown, prunes 404/410 push subscriptions, sends optional Telegram message)
+  - `notifyMissYou(repo: CerquicaRepository, input: { senderName: string; recipientLabel: string; fromMember?: string | null; caption?: string | null }, deps?: NotificationDeps): Promise<{ notified: boolean; throttled: boolean }>` (60 s cooldown, Web Push only, prunes 404/410 push subscriptions)
   - `getWeatherForCoords(lat: number, lon: number, city: string, fetcher?: typeof fetch): Promise<WeatherInfo | null>` (30 min cache, 4 s AbortSignal timeout, maps WMO codes to Spanish label + icon key)
   - `geocodeCity(query: string, fetcher?: typeof fetch): Promise<GeocodeResult[]>` (Open-Meteo Geocoding API, Spanish results, max 6)
 
@@ -648,12 +650,12 @@ git commit -m "feat(marco): implement clean kiosk frame, gift queue, swipe-up me
 
 ---
 
-### Task 10: Sender Mobile PWA (`/enviar`), Open-Source README & Full Verification
+### Task 10: Sender Mobile PWA (`/enviar`), 4-Step Onboarding Wizard, Open-Source README & Full Verification
 
 **Files:**
 - Create: `src/app/enviar/login/page.tsx`, `src/app/enviar/page.tsx`, `src/app/enviar/EnviarClient.tsx`
-- Create: `src/app/enviar/components/FormularioMedia.tsx`, `FormularioNota.tsx`, `SelectorUbicacion.tsx`, `PanelMarco.tsx`, `HistorialRecuerdos.tsx`
-- Modify: `README.md` (complete Open-Source setup guide: Vercel + Neon + Cloudflare R2 + CORS + VAPID/Telegram + Lenovo Tab M10 3rd Gen + Fully Kiosk Browser)
+- Create: `src/app/enviar/components/OnboardingCuestionario.tsx`, `FormularioMedia.tsx`, `FormularioNota.tsx`, `SelectorUbicacion.tsx`, `PanelMarco.tsx`, `HistorialRecuerdos.tsx`
+- Modify: `README.md` (complete Open-Source setup guide: Vercel + Neon + Cloudflare R2 + CORS + VAPID + Lenovo Tab M10 3rd Gen + Fully Kiosk Browser)
 - Test: `src/app/enviar/EnviarClient.test.tsx`
 
 **Interfaces:**
