@@ -1,0 +1,576 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Heart, KeyRound } from "lucide-react";
+import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
+import { buildSlideshowDeck, resolveFrameMode } from "@/lib/frame-logic";
+import { loadCachedFrameState, saveCachedFrameState } from "@/lib/offline-store";
+import type { WeatherInfo } from "@/lib/weather";
+import { CartaEstreno } from "./components/CartaEstreno";
+import { ControlesMarco } from "./components/ControlesMarco";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { GaleriaMarco } from "./components/GaleriaMarco";
+import { GloboInteractivo } from "./components/GloboInteractivo";
+import { ModoNoche } from "./components/ModoNoche";
+import { PostalCuentaAtras } from "./components/PostalCuentaAtras";
+import { RegaloPendiente } from "./components/RegaloPendiente";
+import { VisorCuadro } from "./components/VisorCuadro";
+
+interface MarcoClientProps {
+  r2PublicUrl: string;
+}
+
+const SWIPE_UP_THRESHOLD_PX = 60;
+const SWIPE_HORIZONTAL_THRESHOLD_PX = 60;
+const COUNTDOWN_SLIDE_MS = 12_000;
+
+function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
+  const [settings, setSettings] = useState<FrameSettingsRecord | null>(null);
+  const [memories, setMemories] = useState<MemoryRecord[]>([]);
+  const [weather, setWeather] = useState<WeatherInfo | null>(null);
+  const [unpaired, setUnpaired] = useState(false);
+  const [pairCode, setPairCode] = useState("");
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
+
+  const [deckIndex, setDeckIndex] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [globeOpen, setGlobeOpen] = useState(false);
+  const [replayingLetter, setReplayingLetter] = useState(false);
+  const [videoUnmuted, setVideoUnmuted] = useState(false);
+  const [tapHintVisible, setTapHintVisible] = useState(false);
+  const [heartBurstKey, setHeartBurstKey] = useState(0);
+  const [now, setNow] = useState(() => new Date());
+
+  const syncVersionRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTapTimeRef = useRef<number>(0);
+  const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Register Service Worker for offline photo caching
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
+  // Clock tick every 30s to switch night/day mode smoothly
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const fetchFullState = useCallback(async () => {
+    try {
+      const res = await fetch("/api/frame/state", { cache: "no-store" });
+      if (res.status === 401) {
+        setUnpaired(true);
+        return false;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        settings: FrameSettingsRecord;
+        memories: MemoryRecord[];
+      };
+      setUnpaired(false);
+      setIsOffline(false);
+      setSettings(data.settings);
+      setMemories(data.memories);
+      syncVersionRef.current = data.settings.syncVersion;
+      void saveCachedFrameState({
+        settings: data.settings,
+        memories: data.memories,
+        savedAt: new Date().toISOString(),
+      });
+      return true;
+    } catch {
+      setIsOffline(true);
+      return false;
+    }
+  }, []);
+
+  // Boot: hydrate from IndexedDB immediately, then fetch live state
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const cached = await loadCachedFrameState();
+      if (active && cached) {
+        setSettings(cached.settings);
+        setMemories(cached.memories);
+        syncVersionRef.current = cached.settings.syncVersion;
+      }
+      if (active) {
+        await fetchFullState();
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [fetchFullState]);
+
+  // Fetch Erasmus weather periodically (every 30 min)
+  useEffect(() => {
+    if (!settings || unpaired) return;
+    let active = true;
+    const loadWeather = async () => {
+      try {
+        const res = await fetch("/api/frame/weather");
+        if (!res.ok) return;
+        const json = (await res.json()) as { weather: WeatherInfo | null };
+        if (active) setWeather(json.weather);
+      } catch {
+        // Silent degradation
+      }
+    };
+    void loadWeather();
+    const id = setInterval(loadWeather, 30 * 60 * 1000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [settings?.erasmusCity, settings?.erasmusLat, settings?.erasmusLon, unpaired, settings]);
+
+  const frameState = useMemo(() => {
+    if (!settings) return null;
+    return resolveFrameMode(settings, memories, now);
+  }, [settings, memories, now]);
+
+  // Poll R2 sync/version.json every 25s with exponential backoff on network errors (0 compute on Neon)
+  useEffect(() => {
+    if (!r2PublicUrl || unpaired || frameState?.mode === "night") return;
+    let timerId: ReturnType<typeof setTimeout>;
+    let failureCount = 0;
+    let cancelled = false;
+
+    const schedule = () => {
+      const delays = [25_000, 60_000, 120_000, 300_000];
+      const delay = delays[Math.min(failureCount, delays.length - 1)];
+      timerId = setTimeout(poll, delay);
+    };
+
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(`${r2PublicUrl}/sync/version.json?t=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          failureCount = 0;
+          setIsOffline(false);
+          const json = (await res.json()) as { version?: number };
+          if (typeof json.version === "number" && json.version !== syncVersionRef.current) {
+            await fetchFullState();
+          }
+        } else {
+          failureCount += 1;
+        }
+      } catch {
+        failureCount += 1;
+        setIsOffline(true);
+      }
+      if (!cancelled) schedule();
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [r2PublicUrl, unpaired, frameState?.mode, fetchFullState]);
+
+  const deck = useMemo(() => {
+    if (!settings) return [];
+    return buildSlideshowDeck(memories, settings, now);
+  }, [memories, settings, now]);
+
+  const safeIndex = deck.length > 0 ? deckIndex % deck.length : 0;
+  const currentItem = deck[safeIndex] ?? null;
+  const currentMemory = currentItem?.kind === "memory" ? currentItem.memory : null;
+
+  // Auto-advance slideshow in normal frame mode
+  useEffect(() => {
+    if (
+      !settings ||
+      frameState?.mode !== "frame" ||
+      deck.length <= 1 ||
+      menuOpen ||
+      galleryOpen ||
+      globeOpen ||
+      replayingLetter ||
+      videoUnmuted
+    ) {
+      return;
+    }
+    const durationMs =
+      currentItem?.kind === "countdown"
+        ? COUNTDOWN_SLIDE_MS
+        : Math.max(8, settings.slideshowIntervalSec) * 1000;
+
+    const id = setTimeout(() => {
+      setDeckIndex((idx) => (idx + 1) % deck.length);
+    }, durationMs);
+    return () => clearTimeout(id);
+  }, [
+    settings,
+    frameState?.mode,
+    deck.length,
+    menuOpen,
+    galleryOpen,
+    globeOpen,
+    replayingLetter,
+    videoUnmuted,
+    currentItem,
+    safeIndex,
+  ]);
+
+  // Menu auto-hide after 12s
+  const openMenu = useCallback(() => {
+    setMenuOpen(true);
+    setTapHintVisible(false);
+    if (menuTimerRef.current) clearTimeout(menuTimerRef.current);
+    menuTimerRef.current = setTimeout(() => setMenuOpen(false), 12_000);
+  }, []);
+
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+    if (menuTimerRef.current) clearTimeout(menuTimerRef.current);
+  }, []);
+
+  const showSubtleHint = useCallback(() => {
+    setTapHintVisible(true);
+    if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+    hintTimerRef.current = setTimeout(() => setTapHintVisible(false), 2500);
+  }, []);
+
+  const handleOpenWelcome = async () => {
+    if (replayingLetter) {
+      setReplayingLetter(false);
+      return;
+    }
+    try {
+      const res = await fetch("/api/frame/welcome-open", { method: "POST" });
+      if (res.ok) {
+        const json = (await res.json()) as { settings: FrameSettingsRecord };
+        setSettings(json.settings);
+        void saveCachedFrameState({ settings: json.settings, memories, savedAt: new Date().toISOString() });
+        return;
+      }
+    } catch {
+      // Optimistic fallback offline
+    }
+    if (settings) {
+      const updated = { ...settings, welcomeOpenedAt: new Date().toISOString() };
+      setSettings(updated);
+    }
+  };
+
+  const handleMarkSeen = async (memoryId: string) => {
+    const seenAt = new Date().toISOString();
+    setMemories((prev) => prev.map((m) => (m.id === memoryId ? { ...m, seenAt: m.seenAt ?? seenAt } : m)));
+    try {
+      const res = await fetch("/api/frame/seen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memoryId }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { memory: MemoryRecord };
+        setMemories((prev) => prev.map((m) => (m.id === memoryId ? json.memory : m)));
+      }
+    } catch {
+      // Kept optimistically locally
+    }
+  };
+
+  const handleTogglePin = async () => {
+    if (!settings || !currentMemory) return;
+    const nextMode = settings.albumMode === "pinned" ? "slideshow" : "pinned";
+    const nextPinnedId = nextMode === "pinned" ? currentMemory.id : null;
+    setSettings({ ...settings, albumMode: nextMode, pinnedMemoryId: nextPinnedId });
+    try {
+      const res = await fetch("/api/frame/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: nextMode, memoryId: nextPinnedId }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { settings: FrameSettingsRecord };
+        setSettings(json.settings);
+      }
+    } catch {
+      // Ignore offline
+    }
+  };
+
+  const handleSendMissYou = async (fromMember?: string) => {
+    setHeartBurstKey((k) => k + 1);
+    try {
+      await fetch("/api/frame/reactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "miss_you",
+          memoryId: currentMemory?.id ?? null,
+          fromMember: fromMember ?? null,
+        }),
+      });
+    } catch {
+      // Offline silent
+    }
+  };
+
+  const handleSelectMemoryFromModal = (memoryId: string) => {
+    setGalleryOpen(false);
+    setGlobeOpen(false);
+    closeMenu();
+    setVideoUnmuted(false);
+    const idx = deck.findIndex((item) => item.kind === "memory" && item.memory.id === memoryId);
+    if (idx !== -1) setDeckIndex(idx);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    if (!t) return;
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    const t = e.changedTouches[0];
+    touchStartRef.current = null;
+    if (!start || !t) return;
+
+    const dx = t.clientX - start.x;
+    const dy = start.y - t.clientY; // positive = swipe up
+
+    if (dy >= SWIPE_UP_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
+      openMenu();
+      return;
+    }
+    if (dy <= -SWIPE_UP_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx) && menuOpen) {
+      closeMenu();
+      return;
+    }
+    if (Math.abs(dx) >= SWIPE_HORIZONTAL_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) && deck.length > 1) {
+      setVideoUnmuted(false);
+      setDeckIndex((idx) => (dx < 0 ? (idx + 1) % deck.length : (idx - 1 + deck.length) % deck.length));
+      return;
+    }
+
+    // Tap (minimal movement)
+    if (Math.hypot(dx, dy) < 18) {
+      const nowMs = Date.now();
+      if (nowMs - lastTapTimeRef.current < 320) {
+        lastTapTimeRef.current = 0;
+        void handleSendMissYou(undefined);
+      } else {
+        lastTapTimeRef.current = nowMs;
+        if (!menuOpen && currentMemory?.type !== "video") {
+          showSubtleHint();
+        }
+      }
+    }
+  };
+
+  const handleManualPair = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPairError(null);
+    const res = await fetch("/api/auth/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: pairCode }),
+    });
+    if (!res.ok) {
+      setPairError("Código de emparejamiento incorrecto.");
+      return;
+    }
+    setPairCode("");
+    setUnpaired(false);
+    await fetchFullState();
+  };
+
+  if (unpaired) {
+    return (
+      <div className="flex h-dvh w-screen items-center justify-center bg-canvas p-6 text-paper">
+        <form
+          onSubmit={handleManualPair}
+          className="w-full max-w-md rounded-3xl border border-paper/15 bg-[#201A19] p-8 text-center shadow-2xl"
+        >
+          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-accent/20 text-accent">
+            <KeyRound className="h-8 w-8" />
+          </div>
+          <h1 className="font-serif text-3xl italic">Marco sin vincular</h1>
+          <p className="mt-2 text-sm text-paper/70">
+            Introduce el código de emparejamiento (o abre el enlace mágico desde la app del emisor).
+          </p>
+          <input
+            type="text"
+            value={pairCode}
+            onChange={(e) => setPairCode(e.target.value)}
+            placeholder="Código de emparejamiento"
+            className="mt-6 w-full rounded-2xl border border-paper/20 bg-canvas px-4 py-4 text-center text-lg text-paper outline-none focus:border-accent"
+            required
+          />
+          {pairError && <p className="mt-3 text-sm text-accent">{pairError}</p>}
+          <button
+            type="submit"
+            className="mt-5 min-h-14 w-full rounded-full bg-accent text-base font-semibold text-paper transition hover:bg-accent-dark"
+          >
+            Vincular este marco
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (!settings || !frameState) {
+    return (
+      <div className="flex h-dvh w-screen items-center justify-center bg-canvas text-paper/60">
+        <p className="font-serif text-2xl italic">Preparando Cerquica…</p>
+      </div>
+    );
+  }
+
+  if (frameState.mode === "welcome" || replayingLetter) {
+    return (
+      <CartaEstreno
+        senderName={settings.senderName}
+        recipientLabel={settings.recipientLabel}
+        familyMembers={settings.familyMembers}
+        letter={settings.welcomeLetter}
+        isReplay={replayingLetter}
+        onFinish={() => void handleOpenWelcome()}
+      />
+    );
+  }
+
+  if (frameState.mode === "night") {
+    return <ModoNoche />;
+  }
+
+  if (frameState.mode === "gift_inbox") {
+    return (
+      <RegaloPendiente
+        senderName={settings.senderName}
+        unreadQueue={frameState.unreadQueue}
+        isMorningGift={frameState.isMorningGift}
+        r2PublicUrl={r2PublicUrl}
+        onMarkSeen={handleMarkSeen}
+      />
+    );
+  }
+
+  return (
+    <main
+      data-testid="frame-stage"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="relative h-dvh w-screen overflow-hidden bg-canvas select-none"
+    >
+      {frameState.mode === "empty" || !currentItem ? (
+        <div className="flex h-full w-full flex-col items-center justify-center px-8 text-center text-paper/80">
+          <p className="font-serif text-3xl italic">
+            Pronto llegarán los primeros recuerdos de {settings.senderName}
+          </p>
+          <p className="mt-3 text-sm text-paper/50">Desliza hacia arriba para abrir el menú</p>
+        </div>
+      ) : currentItem.kind === "countdown" ? (
+        <PostalCuentaAtras
+          daysLeft={currentItem.daysLeft}
+          senderName={settings.senderName}
+          recipientLabel={settings.recipientLabel}
+          erasmusCity={settings.erasmusCity}
+        />
+      ) : (
+        <VisorCuadro
+          memory={currentItem.memory}
+          senderName={settings.senderName}
+          r2PublicUrl={r2PublicUrl}
+          isOffline={isOffline}
+          videoUnmuted={videoUnmuted}
+          onToggleVideoSound={() => setVideoUnmuted((u) => !u)}
+          onVideoEnded={() => {
+            setVideoUnmuted(false);
+            if (deck.length > 1) setDeckIndex((idx) => (idx + 1) % deck.length);
+          }}
+          onVideoError={() => {
+            setVideoUnmuted(false);
+            if (deck.length > 1) {
+              setTimeout(() => setDeckIndex((idx) => (idx + 1) % deck.length), 3500);
+            }
+          }}
+        />
+      )}
+
+      {/* Subtle anti-forget hint on single tap */}
+      {tapHintVisible && !menuOpen && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center">
+          <span className="rounded-full bg-canvas/70 px-5 py-2 text-sm text-paper/85 backdrop-blur">
+            Desliza hacia arriba para abrir el menú
+          </span>
+        </div>
+      )}
+
+      {/* Floating heart burst feedback */}
+      {heartBurstKey > 0 && (
+        <div key={heartBurstKey} className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+          <Heart className="h-24 w-24 fill-accent text-accent animate-float-heart drop-shadow-2xl" />
+        </div>
+      )}
+
+      {/* Swipe-up menu overlay */}
+      {menuOpen && (
+        <ControlesMarco
+          settings={settings}
+          currentMemory={currentMemory}
+          weather={weather}
+          isOffline={isOffline}
+          videoUnmuted={videoUnmuted}
+          onClose={closeMenu}
+          onOpenGallery={() => {
+            closeMenu();
+            setGalleryOpen(true);
+          }}
+          onOpenGlobe={() => {
+            closeMenu();
+            setGlobeOpen(true);
+          }}
+          onReplayLetter={() => {
+            closeMenu();
+            setReplayingLetter(true);
+          }}
+          onTogglePin={() => void handleTogglePin()}
+          onToggleVideoSound={() => setVideoUnmuted((u) => !u)}
+          onSendMissYou={handleSendMissYou}
+        />
+      )}
+
+      {galleryOpen && (
+        <GaleriaMarco
+          memories={memories}
+          r2PublicUrl={r2PublicUrl}
+          onSelectMemory={handleSelectMemoryFromModal}
+          onClose={() => setGalleryOpen(false)}
+        />
+      )}
+
+      {globeOpen && (
+        <GloboInteractivo
+          memories={memories}
+          settings={settings}
+          r2PublicUrl={r2PublicUrl}
+          onSelectMemory={handleSelectMemoryFromModal}
+          onClose={() => setGlobeOpen(false)}
+        />
+      )}
+    </main>
+  );
+}
+
+export function MarcoClient(props: MarcoClientProps) {
+  return (
+    <ErrorBoundary>
+      <MarcoInner {...props} />
+    </ErrorBoundary>
+  );
+}
