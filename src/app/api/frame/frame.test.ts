@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createInMemoryRepository, type CerquicaRepository } from "@/db/repository";
+import { FRAME_COOKIE, signSessionToken } from "@/lib/auth";
+import type { R2Service } from "@/lib/r2";
+import { resetRuntimeForTests, setRuntimeForTests } from "@/lib/runtime";
+import { POST as postPin } from "./pin/route";
+import { POST as postReaction } from "./reactions/route";
+import { POST as postSeen } from "./seen/route";
+import { GET as getState } from "./state/route";
+import { POST as postWelcomeOpen } from "./welcome-open/route";
+
+const SECRET = "f".repeat(40);
+const ORIG_ENV = { ...process.env };
+
+let frameCookieHeader = "";
+let repo: CerquicaRepository;
+let publishSyncVersion: ReturnType<typeof vi.fn>;
+
+beforeEach(async () => {
+  process.env.SESSION_SECRET = SECRET;
+  const token = await signSessionToken("frame", SECRET, 3600);
+  frameCookieHeader = `${FRAME_COOKIE}=${token}`;
+
+  repo = createInMemoryRepository();
+  publishSyncVersion = vi.fn(async () => {});
+  const r2: R2Service = {
+    createPresignedUpload: vi.fn(),
+    publishSyncVersion,
+    deleteKeys: vi.fn(async () => {}),
+  };
+  setRuntimeForTests({ repo, r2 });
+});
+
+afterEach(() => {
+  resetRuntimeForTests();
+  process.env = { ...ORIG_ENV };
+});
+
+describe("frame API routes", () => {
+  it("returns 401 when frame cookie is missing", async () => {
+    const res = await getState(new Request("http://localhost/api/frame/state"));
+    expect(res.status).toBe(401);
+  });
+
+  it("loads state, opens welcome, marks seen, and pins without rewriting sync/version.json", async () => {
+    const { memory } = await repo.createMemory({ type: "note", caption: "Hola desde lejos" });
+
+    const stateRes = await getState(
+      new Request("http://localhost/api/frame/state", { headers: { cookie: frameCookieHeader } })
+    );
+    expect(stateRes.status).toBe(200);
+    const state = (await stateRes.json()) as { unreadQueue: { id: string }[]; settings: { lastSeenFrameAt: string | null } };
+    expect(state.unreadQueue).toHaveLength(1);
+    expect(state.settings.lastSeenFrameAt).not.toBeNull();
+
+    const wRes = await postWelcomeOpen(
+      new Request("http://localhost/api/frame/welcome-open", { method: "POST", headers: { cookie: frameCookieHeader } })
+    );
+    expect(wRes.status).toBe(200);
+
+    const seenRes = await postSeen(
+      new Request("http://localhost/api/frame/seen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: frameCookieHeader },
+        body: JSON.stringify({ memoryId: memory.id }),
+      })
+    );
+    expect(seenRes.status).toBe(200);
+
+    const pinRes = await postPin(
+      new Request("http://localhost/api/frame/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: frameCookieHeader },
+        body: JSON.stringify({ mode: "pinned", memoryId: memory.id }),
+      })
+    );
+    expect(pinRes.status).toBe(200);
+
+    // Crucial: frame endpoints NEVER bump/publish sync/version.json
+    expect(publishSyncVersion).not.toHaveBeenCalled();
+  });
+
+  it("records reaction with fromMember", async () => {
+    const res = await postReaction(
+      new Request("http://localhost/api/frame/reactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: frameCookieHeader },
+        body: JSON.stringify({ kind: "miss_you", fromMember: "Mamá" }),
+      })
+    );
+    expect(res.status).toBe(201);
+    const data = (await res.json()) as { reaction: { fromMember: string } };
+    expect(data.reaction.fromMember).toBe("Mamá");
+  });
+});
