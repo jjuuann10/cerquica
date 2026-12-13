@@ -27,3 +27,5 @@ referencias/
 .superpowers/
 .next/
 coverage/
+next-env.d.ts
+*.tsbuildinfo
