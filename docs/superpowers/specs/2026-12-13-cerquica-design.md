@@ -163,32 +163,35 @@ Para no agotar las horas de cómputo gratuitas de Neon manteniendo la BD despier
 
 ### 5.1 Vista Marco (`/marco`)
 
-1. **Carta de estreno (Navidad):**
-   - Si `welcome_opened_at === null`, la pantalla muestra un sobre cálido centrado con el texto *"Para casa, con cariño — Toca para abrir"*.
-   - Al tocar, se despliega la carta completa (`welcome_letter`) en papel crema con un botón *"Entrar a Cerquica"* que llama a `POST /api/frame/welcome-open`.
-   - Juan puede pulsar *"Reiniciar carta de estreno"* desde `/enviar` después de probar el marco y antes de envolver el regalo.
+1. **Estado inicial: Modo Cuadro limpio (y carta de estreno opcional):**
+   - Al arrancar `/marco`, la app entra directamente en **Modo Cuadro**: fotos, vídeos y notas pasando a pantalla completa, **sin menús, botones ni barras visibles**, pareciendo un cuadro fotográfico tradicional.
+   - **Carta de estreno (opcional para el día de Navidad):** solo si `welcome_letter` está activa y `welcome_opened_at === null`, se muestra el sobre navideño una única vez; al tocar *"Entrar a Cerquica"* se guarda `welcome_opened_at` y a partir de ese momento el marco siempre arranca directo en Modo Cuadro.
 
 2. **Modo Cuadro (estado de reposo):**
    - Ocupa el 100 % de la pantalla sin barras ni botones fijos.
    - **Fotos horizontales:** encuadre completo con ligera transición *crossfade* (`700 ms`) cada `slideshow_interval_sec` segundos (por defecto 25 s).
    - **Fotos verticales:** centradas a tamaño completo sobre una copia muy desenfocada y oscurecida de la misma foto (sin franjas negras).
    - **Pie de foto:** si la foto tiene `caption` o `location`, aparece abajo a la izquierda como pequeña tarjetita de papel crema translúcido ligeramente inclinada (`-0.8°`), sobre un velo degradado inferior muy sutil.
-   - **Vídeos:** en reposo se muestran reproduciéndose **silenciados en bucle** con un botón discreto de altavoz *"Tocar para escuchar"*. Al tocarlo, el vídeo reinicia desde `0:00` **con sonido completo** y pausa el avance automático del slideshow hasta que termina.
+   - **Vídeos:** en reposo se muestran reproduciéndose **silenciados en bucle** con un pequeño icono discreto de altavoz en la esquina. Un toque sobre el vídeo lo reinicia desde `0:00` **con sonido completo** y pausa el avance automático hasta que termina.
    - **Notas de texto puras:** postal grande en papel crema centrada sobre fondo cálido, con fecha, ubicación opcional y firma *"— Juan"*.
 
 3. **Prioridad de novedades y *"Nota al despertar"*:**
    - **Nota al despertar:** si existe una nota con `for_morning = true` y `seen_at === null`, al salir del horario nocturno (`night_end`) se muestra destacada como tarjeta de *"Buenos días"* hasta que alguien toca *"Leído"*.
-   - **Recuerdo nuevo:** cuando entra una foto, vídeo o nota con `seen_at === null` (fuera de modo noche), el marco salta inmediatamente a ese recuerdo y muestra una etiqueta cálida *"Nuevo de Juan"* en la esquina superior derecha hasta que se toca la pantalla (momento en que llama a `POST /api/frame/seen`).
+   - **Recuerdo nuevo:** cuando entra una foto, vídeo o nota con `seen_at === null` (fuera de modo noche), el marco salta inmediatamente a ese recuerdo y muestra una etiqueta cálida *"Nuevo de Juan"* en la esquina superior derecha hasta que se interactúa con él (momento en que llama a `POST /api/frame/seen`).
 
-4. **Controles táctiles (al tocar el centro, visibles 8 s):**
-   - **Franja superior discreta:** cuenta atrás *"Faltan X días para volver a casa"* (solo si `return_date` es futura; el día 0 dice *"¡Hoy vuelvo a casa!"*) + píldora del tiempo en la ciudad de Erasmus (`icono · 4 °C · Cracovia`).
-   - **Franja inferior de acciones grandes:**
-     - **❤️ Te echo de menos** (animación de corazones suaves + confirmación *"Aviso enviado a Juan"*).
-     - **🌍 Mapa** (abre el globo terráqueo interactivo).
-     - **Galería** (abre el modal de rejilla).
-     - **Fijar esta foto / Seguir pasando** (cambia `album_mode` entre `pinned` y `slideshow`).
-     - **Escuchar / Silenciar** (solo cuando el recuerdo actual es vídeo).
-   - **Gestos directos en modo cuadro:** deslizar izquierda/derecha avanza o retrocede manualmente y marca el recuerdo actual como visto.
+4. **Gesto específico para abrir el menú (`swipe up`):**
+   - **Abrir el menú:** **deslizar hacia arriba** (`swipe up`, recorrido ≥ 60 px en vertical) abre el cajón/menú de Cerquica por encima del cuadro.
+   - **Cerrar el menú:** deslizar hacia abajo (`swipe down`), tocar fuera del menú o esperar **12 segundos** de inactividad devuelve el marco al estado limpio de cuadro.
+   - **Pista discreta anti-olvido:** si alguien hace un toque simple sobre una foto (sin deslizar), aparece durante 2,5 s una pista muy tenue abajo (*"Desliza hacia arriba para abrir el menú"*) sin abrir nada ni tapar la foto.
+   - **Otros gestos en Modo Cuadro:** deslizar izquierda/derecha cambia al recuerdo anterior o siguiente; doble toque en la foto lanza un ❤️ rápido.
+   - **Contenido del menú desplegado:**
+     - **Franja superior discreta:** cuenta atrás *"Faltan X días para volver a casa"* (solo si `return_date` es futura; el día 0 dice *"¡Hoy vuelvo a casa!"*) + píldora del tiempo en la ciudad de Erasmus (`icono · 4 °C · Cracovia`).
+     - **Botones grandes (mín. `56 px`):**
+       - **❤️ Te echo de menos** (animación de corazones suaves + confirmación *"Aviso enviado a Juan"*).
+       - **🌍 Mapa** (abre el globo terráqueo interactivo).
+       - **🖼️ Galería** (abre la rejilla por meses y filtros).
+       - **📌 Fijar esta foto / Seguir pasando** (cambia `album_mode` entre `pinned` y `slideshow`).
+       - **🔊 Escuchar / Silenciar** (solo cuando el recuerdo actual es vídeo).
 
 5. **Globo terráqueo interactivo (`GloboInteractivo`):**
    - **Estética de atlas de papel cálido (100 % offline):** renderizado en `<canvas>` 2D con `d3-geo` (`geoOrthographic`) + `world-atlas` empaquetado localmente (sin WebGL, 60 fps fluidos en la Lenovo de 3 GB RAM y cero dependencia de mapas externos).
