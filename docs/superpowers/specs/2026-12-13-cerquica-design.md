@@ -13,6 +13,11 @@
 - **Modo kiosko:** **Fully Kiosk Browser** apuntando a `/marco`.
 - **Portabilidad:** la aplicación es 100 % web/PWA; si en el futuro se migra a una Raspberry Pi con Chromium en modo kiosko, el software funciona sin cambios.
 
+### Preparación Open Source (desde el día 1)
+- **Cero datos personales hardcodeados:** ningún nombre propio (*"Juan"*), ciudad (*"Cracovia"*), fecha o mensaje aparece fijo en el código. Todos salen de `frame_settings` (`sender_name`, `recipient_label`, `erasmus_city`, `home_city`, `welcome_letter`) o variables de entorno.
+- **Texto dinámico:** la etiqueta de regalo usa `${sender_name} os ha mandado algo` (por defecto `sender_name = 'Tu persona'`), las firmas de notas usan `— ${sender_name}` y las pantallas nunca exponen secretos ni datos privados.
+- **Documentación y licencia:** incluir `LICENSE` (MIT), `.env.example` documentado con cada variable y un `README.md` con guía paso a paso para desplegar tu propia instancia en Vercel + Neon + Cloudflare R2 y configurar una tablet Android en modo kiosko.
+
 ### Alcance MVP (Navidad 2026)
 - **Incluye:**
   - Vista Marco (`/marco`) a pantalla completa: carta de estreno navideña (releíble desde el menú), modo cuadro limpio (fotos y vídeos con pie de foto visible, notas tipo postal), fondo difuminado para fotos verticales, **pantalla de regalo acumulativa (*"Juan os ha mandado algo"*)** que retiene el marco hasta abrir y ver todas las novedades en orden, **postal de cuenta atrás intercalada periódicamente** en el propio slideshow, menú oculto por gesto `swipe up` con galería táctil por meses/tipo, **globo terráqueo interactivo 3D** con pines clicables, botón *"❤️ Te echo de menos"*, tiempo actual en la ciudad de Erasmus, modo fijo/rodando, modo noche y caché offline.
@@ -274,6 +279,8 @@ CREATE INDEX idx_reactions_created_at ON reactions (created_at DESC);
 
 CREATE TABLE frame_settings (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  sender_name TEXT NOT NULL DEFAULT 'Tu persona',
+  recipient_label TEXT NOT NULL DEFAULT 'casa',
   album_mode TEXT NOT NULL DEFAULT 'slideshow' CHECK (album_mode IN ('slideshow', 'pinned')),
   pinned_memory_id UUID REFERENCES memories(id) ON DELETE SET NULL,
   slideshow_interval_sec INTEGER NOT NULL DEFAULT 25 CHECK (slideshow_interval_sec BETWEEN 8 AND 600),
