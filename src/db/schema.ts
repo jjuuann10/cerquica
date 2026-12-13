@@ -1,0 +1,106 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  smallint,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+export const memories = pgTable(
+  "memories",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    type: text("type").$type<"photo" | "video" | "note">().notNull(),
+    caption: text("caption"),
+    location: text("location"),
+    locationLat: doublePrecision("location_lat"),
+    locationLon: doublePrecision("location_lon"),
+    mediaKey: text("media_key"),
+    thumbKey: text("thumb_key"),
+    mimeType: text("mime_type"),
+    width: integer("width"),
+    height: integer("height"),
+    durationSec: integer("duration_sec"),
+    forMorning: boolean("for_morning").notNull().default(false),
+    seenAt: timestamp("seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_memories_created_at").on(table.createdAt),
+    check("memories_type_check", sql`${table.type} IN ('photo', 'video', 'note')`),
+    check(
+      "media_key_required_for_media",
+      sql`(${table.type} = 'note' AND ${table.mediaKey} IS NULL) OR (${table.type} IN ('photo', 'video') AND ${table.mediaKey} IS NOT NULL)`
+    ),
+  ]
+);
+
+export const reactions = pgTable(
+  "reactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    memoryId: uuid("memory_id").references(() => memories.id, { onDelete: "set null" }),
+    kind: text("kind").$type<"miss_you" | "heart">().notNull(),
+    fromMember: text("from_member"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_reactions_created_at").on(table.createdAt),
+    check("reactions_kind_check", sql`${table.kind} IN ('miss_you', 'heart')`),
+  ]
+);
+
+export const frameSettings = pgTable(
+  "frame_settings",
+  {
+    id: smallint("id").primaryKey().default(1),
+    senderName: text("sender_name").notNull().default("Tu persona"),
+    recipientLabel: text("recipient_label").notNull().default("casa"),
+    familyMembers: jsonb("family_members").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    setupCompleted: boolean("setup_completed").notNull().default(false),
+    albumMode: text("album_mode").$type<"slideshow" | "pinned">().notNull().default("slideshow"),
+    pinnedMemoryId: uuid("pinned_memory_id").references(() => memories.id, { onDelete: "set null" }),
+    slideshowIntervalSec: integer("slideshow_interval_sec").notNull().default(25),
+    returnDate: date("return_date", { mode: "string" }),
+    erasmusCity: text("erasmus_city").notNull().default("Erasmus"),
+    erasmusLat: doublePrecision("erasmus_lat"),
+    erasmusLon: doublePrecision("erasmus_lon"),
+    homeCity: text("home_city"),
+    homeLat: doublePrecision("home_lat"),
+    homeLon: doublePrecision("home_lon"),
+    nightStart: text("night_start").notNull().default("23:00"),
+    nightEnd: text("night_end").notNull().default("08:00"),
+    welcomeLetter: text("welcome_letter")
+      .notNull()
+      .default(
+        "A partir de hoy, esta es vuestra ventana a mi viaje. Cada vez que miréis el marco, estaré un poco más cerquica."
+      ),
+    welcomeOpenedAt: timestamp("welcome_opened_at", { withTimezone: true }),
+    lastSeenFrameAt: timestamp("last_seen_frame_at", { withTimezone: true }),
+    lastPushSentAt: timestamp("last_push_sent_at", { withTimezone: true }),
+    syncVersion: integer("sync_version").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("frame_settings_singleton", sql`${table.id} = 1`),
+    check("frame_settings_album_mode", sql`${table.albumMode} IN ('slideshow', 'pinned')`),
+    check("frame_settings_interval", sql`${table.slideshowIntervalSec} BETWEEN 8 AND 600`),
+  ]
+);
+
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
