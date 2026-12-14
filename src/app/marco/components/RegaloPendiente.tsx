@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, Gift, MapPin, Sparkles } from "lucide-react";
 import { CerquicaWordmark } from "@/components/CerquicaBrand";
 import type { MemoryRecord } from "@/db/repository";
+import { formatMemoryMetaDate } from "@/lib/date-utils";
 
 interface RegaloPendienteProps {
   senderName: string;
@@ -89,6 +90,7 @@ export function RegaloPendiente({
 
   const mediaUrl = current.mediaKey ? `${r2PublicUrl}/${current.mediaKey}` : null;
   const isPortrait = Boolean(current.width && current.height && current.height > current.width);
+  const giftMetaLine = [current.location, formatMemoryMetaDate(current.createdAt)].filter(Boolean).join(" · ");
 
   const handleAdvance = async () => {
     if (busy) return;
@@ -156,7 +158,7 @@ export function RegaloPendiente({
         )}
 
         {/* Direct bottom-right caption over soft radial vignette (photos & videos) */}
-        {current.type !== "note" && (current.caption || current.location) && (
+        {current.type !== "note" && (current.caption || giftMetaLine) && (
           <>
             <div
               aria-hidden="true"
@@ -172,9 +174,9 @@ export function RegaloPendiente({
                   {current.caption}
                 </p>
               )}
-              {current.location && (
+              {giftMetaLine && (
                 <p className="mt-1 text-sm font-medium text-paper/85 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
-                  {current.location}
+                  {giftMetaLine}
                 </p>
               )}
             </div>

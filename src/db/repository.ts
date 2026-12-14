@@ -33,6 +33,7 @@ export interface NewMemoryInput {
   height?: number | null;
   durationSec?: number | null;
   forMorning?: boolean;
+  createdAt?: string;
 }
 
 export interface ReactionRecord {
@@ -90,7 +91,13 @@ export interface CerquicaRepository {
   createMemory(input: NewMemoryInput): Promise<{ memory: MemoryRecord; syncVersion: number }>;
   updateMemory(
     id: string,
-    patch: { caption?: string | null; location?: string | null; locationLat?: number | null; locationLon?: number | null }
+    patch: {
+      caption?: string | null;
+      location?: string | null;
+      locationLat?: number | null;
+      locationLon?: number | null;
+      createdAt?: string;
+    }
   ): Promise<{ memory: MemoryRecord | null; syncVersion?: number }>;
   deleteMemory(id: string): Promise<{ deleted: MemoryRecord | null; syncVersion?: number }>;
   markMemorySeen(id: string): Promise<MemoryRecord | null>;
@@ -251,6 +258,7 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
           height: input.height ?? null,
           durationSec: input.durationSec ?? null,
           forMorning: input.forMorning ?? false,
+          ...(input.createdAt ? { createdAt: new Date(input.createdAt) } : {}),
         })
         .returning();
       const syncVersion = await bumpSyncVersion();
@@ -263,6 +271,7 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       if (patch.location !== undefined) updateValues.location = patch.location;
       if (patch.locationLat !== undefined) updateValues.locationLat = patch.locationLat;
       if (patch.locationLon !== undefined) updateValues.locationLon = patch.locationLon;
+      if (patch.createdAt !== undefined) updateValues.createdAt = new Date(patch.createdAt);
       const rows = await db.update(memories).set(updateValues).where(eq(memories.id, id)).returning();
       if (!rows[0]) return { memory: null };
       const syncVersion = await bumpSyncVersion();
@@ -456,7 +465,7 @@ export function createInMemoryRepository(): CerquicaRepository {
         durationSec: input.durationSec ?? null,
         forMorning: input.forMorning ?? false,
         seenAt: null,
-        createdAt: new Date().toISOString(),
+        createdAt: input.createdAt ?? new Date().toISOString(),
       };
       memoryList.push(memory);
       settings.syncVersion += 1;

@@ -93,22 +93,38 @@ describe("sender API routes", () => {
           mediaKey: "media/1.webp",
           thumbKey: "thumbs/1.jpg",
           mimeType: "image/webp",
+          createdAt: "2026-11-15T12:00:00.000Z",
         }),
       })
     );
     expect(createRes.status).toBe(201);
-    const created = (await createRes.json()) as { memory: { id: string }; syncVersion: number };
+    const created = (await createRes.json()) as {
+      memory: { id: string; createdAt: string };
+      syncVersion: number;
+    };
+    expect(created.memory.createdAt).toBe("2026-11-15T12:00:00.000Z");
     expect(publishSyncVersion).toHaveBeenCalledTimes(1);
 
     const editRes = await patchMemory(
       new Request(`http://localhost/api/sender/memories/${created.memory.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
-        body: JSON.stringify({ caption: "Editada" }),
+        body: JSON.stringify({
+          caption: "Editada",
+          location: "Varsovia",
+          createdAt: "2026-11-20T12:00:00.000Z",
+        }),
       }),
       { params: Promise.resolve({ id: created.memory.id }) }
     );
     expect(editRes.status).toBe(200);
+    const edited = (await editRes.json()) as {
+      memory: { caption: string; location: string; locationLat: number | null; createdAt: string };
+    };
+    expect(edited.memory.caption).toBe("Editada");
+    expect(edited.memory.location).toBe("Varsovia");
+    expect(edited.memory.locationLat).toBe(50.06); // auto-geocoded
+    expect(edited.memory.createdAt).toBe("2026-11-20T12:00:00.000Z");
     expect(publishSyncVersion).toHaveBeenCalledTimes(2);
 
     // Even if deleteKeys fails unexpectedly, delete route completes cleanly

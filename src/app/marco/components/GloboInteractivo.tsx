@@ -46,6 +46,46 @@ interface GloboInteractivoProps {
 
 const EUROPE_CENTER: [number, number] = [-14, -48];
 
+function drawLabelPill(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  options: { fill: string; border: string; textColor: string }
+) {
+  ctx.save();
+  ctx.font = "700 13px var(--font-plus-jakarta), sans-serif";
+  const metrics = ctx.measureText(text);
+  const padX = 9;
+  const boxH = 22;
+  const boxW = Math.ceil(metrics.width) + padX * 2;
+  const x = cx - boxW / 2;
+  const y = cy - boxH / 2;
+  const r = boxH / 2;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + boxW - r, y);
+  ctx.arcTo(x + boxW, y, x + boxW, y + r, r);
+  ctx.arcTo(x + boxW, y + boxH, x + boxW - r, y + boxH, r);
+  ctx.lineTo(x + r, y + boxH);
+  ctx.arcTo(x, y + boxH, x, y + r, r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+
+  ctx.fillStyle = options.fill;
+  ctx.fill();
+  ctx.strokeStyle = options.border;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.fillStyle = options.textColor;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, cx, cy + 0.5);
+  ctx.restore();
+}
+
 export function GloboInteractivo({
   memories,
   settings,
@@ -150,48 +190,49 @@ export function GloboInteractivo({
 
     const path = geoPath(projection, ctx);
 
-    // Subtle atmosphere halo
-    const halo = ctx.createRadialGradient(cx, cy, scale * 0.92, cx, cy, scale * 1.12);
-    halo.addColorStop(0, "rgba(251, 246, 238, 0.14)");
-    halo.addColorStop(1, "rgba(22, 18, 17, 0)");
+    // Subtle atmosphere halo (deep twilight blue glow)
+    const halo = ctx.createRadialGradient(cx, cy, scale * 0.92, cx, cy, scale * 1.13);
+    halo.addColorStop(0, "rgba(104, 168, 224, 0.24)");
+    halo.addColorStop(1, "rgba(12, 22, 36, 0)");
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy, scale * 1.12, 0, Math.PI * 2);
+    ctx.arc(cx, cy, scale * 1.13, 0, Math.PI * 2);
     ctx.fill();
 
-    // Ocean sphere
+    // Ocean sphere (rich deep midnight navy)
     const oceanGrad = ctx.createRadialGradient(
       cx - scale * 0.28,
       cy - scale * 0.28,
-      scale * 0.12,
+      scale * 0.1,
       cx,
       cy,
       scale
     );
-    oceanGrad.addColorStop(0, "#263541");
-    oceanGrad.addColorStop(1, "#141D24");
+    oceanGrad.addColorStop(0, "#1E4166");
+    oceanGrad.addColorStop(0.6, "#102640");
+    oceanGrad.addColorStop(1, "#081424");
     ctx.beginPath();
     path({ type: "Sphere" });
     ctx.fillStyle = oceanGrad;
     ctx.fill();
-    ctx.strokeStyle = "rgba(251, 246, 238, 0.22)";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(147, 197, 253, 0.34)";
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
     // Graticule
     ctx.beginPath();
     path(graticule);
-    ctx.strokeStyle = "rgba(251, 246, 238, 0.08)";
+    ctx.strokeStyle = "rgba(148, 197, 255, 0.11)";
     ctx.lineWidth = 0.7;
     ctx.stroke();
 
-    // Countries (warm paper parchment)
+    // Countries (rich dark botanical sage green with crisp borders for high contrast from afar)
     ctx.beginPath();
     path(countriesGeo as never);
-    ctx.fillStyle = "#D8CCB8";
+    ctx.fillStyle = "#2D5144";
     ctx.fill();
-    ctx.strokeStyle = "#9D8E79";
-    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = "#6EA28F";
+    ctx.lineWidth = 0.9;
     ctx.stroke();
 
     const centerGeo: [number, number] = [-rotLon, -rotLat];
@@ -200,9 +241,9 @@ export function GloboInteractivo({
     if (settings.homeLat !== null && settings.homeLon !== null) {
       const homeCoord: [number, number] = [settings.homeLon, settings.homeLat];
       ctx.save();
-      ctx.setLineDash([4, 5]);
-      ctx.strokeStyle = "rgba(212, 163, 89, 0.65)";
-      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = "rgba(242, 197, 109, 0.85)";
+      ctx.lineWidth = 2;
       for (const pin of pins) {
         const interp = geoInterpolate(homeCoord, [pin.lon, pin.lat]);
         const coords: [number, number][] = [];
@@ -218,17 +259,23 @@ export function GloboInteractivo({
         const hp = projection(homeCoord);
         if (hp) {
           ctx.beginPath();
-          ctx.arc(hp[0], hp[1], 7, 0, Math.PI * 2);
-          ctx.fillStyle = "#D4A359";
+          ctx.arc(hp[0], hp[1], 11, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(232, 184, 90, 0.32)";
           ctx.fill();
-          ctx.strokeStyle = "#FBF6EE";
-          ctx.lineWidth = 2;
+
+          ctx.beginPath();
+          ctx.arc(hp[0], hp[1], 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#E8B85A";
+          ctx.fill();
+          ctx.strokeStyle = "#FFFDF8";
+          ctx.lineWidth = 2.2;
           ctx.stroke();
 
-          ctx.font = "600 12px var(--font-plus-jakarta), sans-serif";
-          ctx.fillStyle = "#FBF6EE";
-          ctx.textAlign = "center";
-          ctx.fillText(settings.homeCity || settings.recipientLabel || "Casa", hp[0], hp[1] - 12);
+          drawLabelPill(ctx, settings.homeCity || settings.recipientLabel || "Casa", hp[0], hp[1] - 22, {
+            fill: "rgba(9, 18, 30, 0.92)",
+            border: "rgba(232, 184, 90, 0.8)",
+            textColor: "#FDE6B0",
+          });
         }
       }
     }
@@ -246,35 +293,36 @@ export function GloboInteractivo({
 
       projected.push({ pin, x: xy[0], y: xy[1], visible: true });
       const isSelected = pin.id === selectedPinId;
-      const radius = isSelected ? 13 : 10;
+      const radius = isSelected ? 13.5 : 10.5;
 
       // Soft outer glow
       ctx.beginPath();
-      ctx.arc(xy[0], xy[1], radius + 6, 0, Math.PI * 2);
-      ctx.fillStyle = isSelected ? "rgba(200, 99, 107, 0.42)" : "rgba(200, 99, 107, 0.25)";
+      ctx.arc(xy[0], xy[1], radius + 7, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected ? "rgba(242, 107, 118, 0.48)" : "rgba(224, 93, 104, 0.30)";
       ctx.fill();
 
       // Core pin
       ctx.beginPath();
       ctx.arc(xy[0], xy[1], radius, 0, Math.PI * 2);
-      ctx.fillStyle = "#C8636B";
+      ctx.fillStyle = isSelected ? "#F26B76" : "#E05D68";
       ctx.fill();
-      ctx.strokeStyle = "#FBF6EE";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#FFFDF8";
+      ctx.lineWidth = 2.2;
       ctx.stroke();
 
       // Count inside pin
       ctx.font = "700 11px var(--font-plus-jakarta), sans-serif";
-      ctx.fillStyle = "#FBF6EE";
+      ctx.fillStyle = "#FFFDF8";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(String(pin.count), xy[0], xy[1] + 0.5);
 
-      // City label beneath pin
-      ctx.textBaseline = "alphabetic";
-      ctx.font = "600 12px var(--font-plus-jakarta), sans-serif";
-      ctx.fillStyle = "#FBF6EE";
-      ctx.fillText(pin.name, xy[0], xy[1] + radius + 14);
+      // High-contrast city label pill beneath pin
+      drawLabelPill(ctx, pin.name, xy[0], xy[1] + radius + 17, {
+        fill: "rgba(10, 17, 28, 0.92)",
+        border: isSelected ? "rgba(242, 197, 109, 0.9)" : "rgba(251, 246, 238, 0.38)",
+        textColor: "#FFFDF8",
+      });
     }
 
     projectedPinsRef.current = projected;

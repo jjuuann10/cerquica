@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ImagePlus, Upload } from "lucide-react";
+import { Calendar, Check, ImagePlus, Upload } from "lucide-react";
 import type { MemoryRecord } from "@/db/repository";
+import { dateInputToIso, getMadridDateInput } from "@/lib/date-utils";
 import type { SavedLocation } from "@/lib/globe-logic";
 import {
   preparePhotoForUpload,
@@ -34,6 +35,7 @@ export function FormularioMedia({
   const [location, setLocation] = useState(defaultCity === "Erasmus" ? "" : defaultCity);
   const [locationLat, setLocationLat] = useState<number | null>(defaultLat);
   const [locationLon, setLocationLon] = useState<number | null>(defaultLon);
+  const [memoryDate, setMemoryDate] = useState(() => getMadridDateInput());
   const [progress, setProgress] = useState<number>(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +130,7 @@ export function FormularioMedia({
 
       setProgress(92);
 
+      const createdAtIso = dateInputToIso(memoryDate);
       const createRes = await fetch("/api/sender/memories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -143,6 +146,7 @@ export function FormularioMedia({
           width,
           height,
           durationSec,
+          ...(createdAtIso ? { createdAt: createdAtIso } : {}),
         }),
       });
       if (!createRes.ok) {
@@ -159,6 +163,7 @@ export function FormularioMedia({
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
       setCaption("");
+      setMemoryDate(getMadridDateInput());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error enviando el recuerdo");
     } finally {
@@ -218,6 +223,23 @@ export function FormularioMedia({
           setLocationLon(next.lon);
         }}
       />
+
+      <div>
+        <label className="mb-1.5 flex items-center justify-between text-sm font-medium text-paper/80">
+          <span className="inline-flex items-center gap-1.5">
+            <Calendar className="h-4 w-4 text-accent" />
+            Fecha del recuerdo
+          </span>
+          <span className="text-xs font-normal text-paper/50">Hoy por defecto</span>
+        </label>
+        <input
+          type="date"
+          aria-label="Fecha del recuerdo"
+          value={memoryDate}
+          onChange={(e) => setMemoryDate(e.target.value)}
+          className="w-full rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
+        />
+      </div>
 
       {uploading && (
         <div className="space-y-1.5">

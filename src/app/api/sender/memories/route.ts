@@ -17,6 +17,10 @@ const createMemorySchema = z
     height: z.number().int().positive().nullable().optional(),
     durationSec: z.number().int().nonnegative().nullable().optional(),
     forMorning: z.boolean().optional(),
+    createdAt: z
+      .string()
+      .refine((v) => !Number.isNaN(Date.parse(v)), "Fecha inválida")
+      .optional(),
   })
   .refine(
     (d) => (d.type === "note" ? !d.mediaKey && Boolean(d.caption?.trim()) : Boolean(d.mediaKey)),
@@ -81,6 +85,7 @@ export async function POST(request: Request) {
     height: parsed.data.height ?? null,
     durationSec: parsed.data.durationSec ?? null,
     forMorning: parsed.data.forMorning ?? false,
+    ...(parsed.data.createdAt ? { createdAt: new Date(parsed.data.createdAt).toISOString() } : {}),
   });
 
   await publishSyncBestEffort(r2, syncVersion, memory.id);

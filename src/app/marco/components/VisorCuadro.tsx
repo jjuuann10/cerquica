@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MapPin, Volume2, VolumeX } from "lucide-react";
 import type { MemoryRecord } from "@/db/repository";
+import { formatMemoryMetaDate } from "@/lib/date-utils";
 
 interface VisorCuadroProps {
   memory: MemoryRecord;
@@ -79,6 +80,7 @@ export function VisorCuadro({
   const mediaUrl = memory.mediaKey ? `${r2PublicUrl}/${memory.mediaKey}` : "";
   const thumbUrl = memory.thumbKey ? `${r2PublicUrl}/${memory.thumbKey}` : null;
   const isPortrait = Boolean(memory.width && memory.height && memory.height > memory.width);
+  const metaLine = [memory.location, formatMemoryMetaDate(memory.createdAt)].filter(Boolean).join(" · ");
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-canvas">
@@ -160,7 +162,7 @@ export function VisorCuadro({
       )}
 
       {/* Direct text caption on bottom-right corner over soft radial dark vignette (NO card/box) */}
-      {(memory.caption || memory.location) && (
+      {(memory.caption || metaLine) && (
         <>
           <div
             aria-hidden="true"
@@ -176,9 +178,9 @@ export function VisorCuadro({
                 {memory.caption}
               </p>
             )}
-            {memory.location && (
+            {metaLine && (
               <p className="mt-1 text-sm font-medium tracking-wide text-paper/85 drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
-                {memory.location}
+                {metaLine}
               </p>
             )}
           </div>

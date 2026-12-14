@@ -11,13 +11,18 @@ const updateMemorySchema = z
     location: z.string().trim().max(60).nullable().optional(),
     locationLat: z.number().min(-90).max(90).nullable().optional(),
     locationLon: z.number().min(-180).max(180).nullable().optional(),
+    createdAt: z
+      .string()
+      .refine((v) => !Number.isNaN(Date.parse(v)), "Fecha inválida")
+      .optional(),
   })
   .refine(
     (d) =>
       d.caption !== undefined ||
       d.location !== undefined ||
       d.locationLat !== undefined ||
-      d.locationLon !== undefined,
+      d.locationLon !== undefined ||
+      d.createdAt !== undefined,
     { message: "Debe enviarse al menos un campo para actualizar" }
   );
 
@@ -42,7 +47,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
-  const { repo, r2 } = getRuntime();
+  const { repo, r2, geocode } = getRuntime();
   const existing = await repo.getMemoryById(id);
   if (!existing) {
     return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
@@ -52,7 +57,36 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: "El pie de foto/vídeo no puede superar 280 caracteres" }, { status: 400 });
   }
 
-  const res = await repo.updateMemory(id, parsed.data);
+  let locationLat = parsed.data.locationLat;
+  let locationLon = parsed.data.locationLon;
+
+  if (parsed.data.location === null || parsed.data.location === "") {
+    locationLat = null;
+    locationLon = null;
+  } else if (
+    parsed.data.location &&
+    (locationLat === undefined || locationLat === null || locationLon === undefined || locationLon === null)
+  ) {
+    try {
+      const hits = await geocode(parsed.data.location);
+      if (hits[0]) {
+        locationLat = hits[0].lat;
+        locationLon = hits[0].lon;
+      }
+    } catch {
+      // Best-effort geocoding — never block memory update
+    }
+  }
+
+  const patch = {
+    ...(parsed.data.caption !== undefined ? { caption: parsed.data.caption || null } : {}),
+    ...(parsed.data.location !== undefined ? { location: parsed.data.location || null } : {}),
+    ...(locationLat !== undefined ? { locationLat } : {}),
+    ...(locationLon !== undefined ? { locationLon } : {}),
+    ...(parsed.data.createdAt !== undefined ? { createdAt: new Date(parsed.data.createdAt).toISOString() } : {}),
+  };
+
+  const res = await repo.updateMemory(id, patch);
   if (!res.memory) {
     return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
   }

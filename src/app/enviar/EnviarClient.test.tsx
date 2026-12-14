@@ -130,6 +130,20 @@ describe("EnviarClient", () => {
           { status: 201 }
         );
       }
+      if (url.includes("/api/sender/memories/") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            memory: {
+              ...MEMORIES[0],
+              caption: body.caption,
+              location: body.location,
+              createdAt: body.createdAt ?? MEMORIES[0].createdAt,
+            },
+          }),
+          { status: 200 }
+        );
+      }
       if (url.includes("/api/sender/memories")) {
         return new Response(JSON.stringify({ memories: MEMORIES }), { status: 200 });
       }
@@ -161,5 +175,23 @@ describe("EnviarClient", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Marco$/i }));
     expect(await screen.findByText(/Mamá te extraña ❤️/i)).toBeInTheDocument();
     expect(screen.getByText("Nevando")).toBeInTheDocument();
+
+    // Open overlay edit modal and update caption, location, and date
+    const editButtons = screen.getAllByRole("button", { name: /^Editar$/i });
+    fireEvent.click(editButtons[editButtons.length - 1]);
+    const dialog = await screen.findByRole("dialog", { name: /Editar recuerdo/i });
+    expect(dialog).toBeInTheDocument();
+
+    const captionInput = screen.getByLabelText(/Pie de foto/i);
+    fireEvent.change(captionInput, { target: { value: "Nevando fuerte" } });
+
+    const dateInput = screen.getByLabelText(/Fecha del recuerdo/i);
+    fireEvent.change(dateInput, { target: { value: "2026-12-20" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Guardar cambios/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /Editar recuerdo/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Nevando fuerte")).toBeInTheDocument();
   });
 });

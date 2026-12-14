@@ -149,8 +149,9 @@ describe("MarcoClient", () => {
 
     render(<MarcoClient r2PublicUrl="https://cdn.example.com" />);
 
-    // Caption visible directly on image, menu hidden initially
+    // Caption + location with date visible directly on image, menu hidden initially
     expect(await screen.findByText("Atardecer bonito")).toBeInTheDocument();
+    expect(screen.getByText(/Cracovia · 25 dic 2026/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Galería/i })).not.toBeInTheDocument();
 
     const frameStage = screen.getByTestId("frame-stage");

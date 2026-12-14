@@ -196,8 +196,13 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
                 memories={memories}
                 settings={settings}
                 r2PublicUrl={r2PublicUrl}
+                recentLocations={recentLocations}
                 onUpdated={(updated) =>
-                  setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
+                  setMemories((prev) =>
+                    prev
+                      .map((m) => (m.id === updated.id ? updated : m))
+                      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+                  )
                 }
                 onDeleted={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
                 onPinMemory={handlePinMemory}
