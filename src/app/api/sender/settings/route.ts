@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender } from "@/lib/auth";
+import { requireSender, resolveSenderFrameId } from "@/lib/auth";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -31,17 +31,32 @@ export async function GET(request: Request) {
   if (denied) return denied;
 
   const { repo } = getRuntime();
-  const settings = await repo.getSettings();
+  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  if (frameIdOrError instanceof NextResponse) return frameIdOrError;
+
+  const [settings, frame] = await Promise.all([
+    repo.getSettings(frameIdOrError),
+    repo.getFrameById(frameIdOrError),
+  ]);
+  const pairCode =
+    frame && !(frame.isDefault && frame.pairCode === "default")
+      ? frame.pairCode
+      : (process.env.FRAME_PAIR_SECRET ?? "");
+
   return NextResponse.json({
     settings,
-    pairCodeConfigured: Boolean(process.env.FRAME_PAIR_SECRET),
-    pairCode: process.env.FRAME_PAIR_SECRET ?? "",
+    pairCodeConfigured: Boolean(pairCode),
+    pairCode,
   });
 }
 
 export async function PATCH(request: Request) {
   const denied = await requireSender(request);
   if (denied) return denied;
+
+  const { repo, r2, geocode } = getRuntime();
+  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  if (frameIdOrError instanceof NextResponse) return frameIdOrError;
 
   let body: unknown;
   try {
@@ -55,7 +70,6 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Ajustes inválidos" }, { status: 400 });
   }
 
-  const { repo, r2, geocode } = getRuntime();
   const { resetWelcome, ...patch } = parsed.data;
   const updatePatch: Parameters<typeof repo.updateSettings>[0] = { ...patch };
 
@@ -91,7 +105,10 @@ export async function PATCH(request: Request) {
     updatePatch.welcomeOpenedAt = null;
   }
 
-  const settings = await repo.updateSettings(updatePatch, { bumpSync: true });
-  await publishSyncBestEffort(r2, settings.syncVersion, null);
+  const settings = await repo.updateSettings(updatePatch, { bumpSync: true, frameId: frameIdOrError });
+  await publishSyncBestEffort(r2, settings.syncVersion, null, {
+    frameId: frameIdOrError,
+    reloadNonce: settings.reloadNonce,
+  });
   return NextResponse.json({ settings });
 }

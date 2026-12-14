@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 import { getWeatherForCoords } from "@/lib/weather";
 
 export async function GET(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
-
   const { repo } = getRuntime();
-  const settings = await repo.getSettings();
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const settings = await repo.getSettings(auth.frameId);
   if (settings.erasmusLat === null || settings.erasmusLon === null) {
     return NextResponse.json({ weather: null });
   }

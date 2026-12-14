@@ -89,6 +89,7 @@ async function deliverToAllSubscriptions(
 export async function notifyMissYou(
   repo: CerquicaRepository,
   input: {
+    frameId?: string;
     senderName: string;
     recipientLabel: string;
     fromMember?: string | null;
@@ -96,7 +97,7 @@ export async function notifyMissYou(
   },
   deps: NotificationDeps = {}
 ): Promise<{ notified: boolean; throttled: boolean }> {
-  const claimed = await repo.tryClaimPushSlot(PUSH_COOLDOWN_SECONDS, deps.now);
+  const claimed = await repo.tryClaimPushSlot(PUSH_COOLDOWN_SECONDS, deps.now, input.frameId);
   if (!claimed) {
     return { notified: false, throttled: true };
   }

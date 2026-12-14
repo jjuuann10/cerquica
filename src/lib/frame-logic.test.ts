@@ -10,7 +10,7 @@ import {
 
 function makeSettings(overrides: Partial<FrameSettingsRecord> = {}): FrameSettingsRecord {
   return {
-    id: 1,
+    frameId: "00000000-0000-4000-8000-000000000001",
     senderName: "Alex",
     recipientLabel: "casa",
     familyMembers: ["Mamá", "Papá"],
@@ -31,6 +31,7 @@ function makeSettings(overrides: Partial<FrameSettingsRecord> = {}): FrameSettin
     welcomeOpenedAt: "2026-12-25T09:00:00Z",
     lastSeenFrameAt: null,
     lastPushSentAt: null,
+    reloadNonce: 0,
     syncVersion: 1,
     updatedAt: "2026-12-25T09:00:00Z",
     ...overrides,

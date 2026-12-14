@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { notifyMissYou } from "@/lib/notifications";
 import { getRuntime } from "@/lib/runtime";
 
@@ -11,8 +11,9 @@ const reactionSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
+  const { repo } = getRuntime();
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -26,11 +27,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos de reacción inválidos" }, { status: 400 });
   }
 
-  const { repo } = getRuntime();
   const [settings, memory, reaction] = await Promise.all([
-    repo.getSettings(),
+    repo.getSettings(auth.frameId),
     parsed.data.memoryId ? repo.getMemoryById(parsed.data.memoryId) : Promise.resolve(null),
     repo.createReaction({
+      frameId: auth.frameId,
       kind: parsed.data.kind,
       memoryId: parsed.data.memoryId ?? null,
       fromMember: parsed.data.fromMember || null,
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
   const { notified, throttled } =
     parsed.data.kind === "miss_you"
       ? await notifyMissYou(repo, {
+          frameId: auth.frameId,
           senderName: settings.senderName,
           recipientLabel: settings.recipientLabel,
           fromMember: reaction.fromMember,

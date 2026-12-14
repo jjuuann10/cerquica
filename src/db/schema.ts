@@ -8,16 +8,29 @@ import {
   integer,
   jsonb,
   pgTable,
-  smallint,
   text,
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
 
+export const DEFAULT_FRAME_ID = "00000000-0000-4000-8000-000000000001";
+
+export const frames = pgTable("frames", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull().default("Familia"),
+  pairCode: text("pair_code").notNull().unique(),
+  isDefault: boolean("is_default").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const memories = pgTable(
   "memories",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    frameId: uuid("frame_id")
+      .notNull()
+      .default(DEFAULT_FRAME_ID)
+      .references(() => frames.id, { onDelete: "cascade" }),
     type: text("type").$type<"photo" | "video" | "note">().notNull(),
     caption: text("caption"),
     location: text("location"),
@@ -29,12 +42,14 @@ export const memories = pgTable(
     width: integer("width"),
     height: integer("height"),
     durationSec: integer("duration_sec"),
+    sizeBytes: integer("size_bytes"),
     forMorning: boolean("for_morning").notNull().default(false),
     seenAt: timestamp("seen_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("idx_memories_created_at").on(table.createdAt),
+    index("idx_memories_frame_created").on(table.frameId, table.createdAt),
     check("memories_type_check", sql`${table.type} IN ('photo', 'video', 'note')`),
     check(
       "media_key_required_for_media",
@@ -47,6 +62,10 @@ export const reactions = pgTable(
   "reactions",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    frameId: uuid("frame_id")
+      .notNull()
+      .default(DEFAULT_FRAME_ID)
+      .references(() => frames.id, { onDelete: "cascade" }),
     memoryId: uuid("memory_id").references(() => memories.id, { onDelete: "set null" }),
     kind: text("kind").$type<"miss_you" | "heart">().notNull(),
     fromMember: text("from_member"),
@@ -54,6 +73,7 @@ export const reactions = pgTable(
   },
   (table) => [
     index("idx_reactions_created_at").on(table.createdAt),
+    index("idx_reactions_frame_created").on(table.frameId, table.createdAt),
     check("reactions_kind_check", sql`${table.kind} IN ('miss_you', 'heart')`),
   ]
 );
@@ -61,7 +81,10 @@ export const reactions = pgTable(
 export const frameSettings = pgTable(
   "frame_settings",
   {
-    id: smallint("id").primaryKey().default(1),
+    frameId: uuid("frame_id")
+      .primaryKey()
+      .default(DEFAULT_FRAME_ID)
+      .references(() => frames.id, { onDelete: "cascade" }),
     senderName: text("sender_name").notNull().default("Tu persona"),
     recipientLabel: text("recipient_label").notNull().default("casa"),
     familyMembers: jsonb("family_members").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
@@ -86,11 +109,11 @@ export const frameSettings = pgTable(
     welcomeOpenedAt: timestamp("welcome_opened_at", { withTimezone: true }),
     lastSeenFrameAt: timestamp("last_seen_frame_at", { withTimezone: true }),
     lastPushSentAt: timestamp("last_push_sent_at", { withTimezone: true }),
+    reloadNonce: integer("reload_nonce").notNull().default(0),
     syncVersion: integer("sync_version").notNull().default(1),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    check("frame_settings_singleton", sql`${table.id} = 1`),
     check("frame_settings_album_mode", sql`${table.albumMode} IN ('slideshow', 'pinned')`),
     check("frame_settings_interval", sql`${table.slideshowIntervalSec} BETWEEN 8 AND 600`),
   ]

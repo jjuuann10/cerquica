@@ -55,7 +55,7 @@ export function OnboardingCuestionario({
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch("/api/sender/settings", {
+      const res = await fetch(`/api/sender/settings?frameId=${encodeURIComponent(initialSettings.frameId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

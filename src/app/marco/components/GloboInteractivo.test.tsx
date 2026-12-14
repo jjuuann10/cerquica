@@ -4,7 +4,7 @@ import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 import { findNearestPin, GloboInteractivo } from "./GloboInteractivo";
 
 const SETTINGS: FrameSettingsRecord = {
-  id: 1,
+  frameId: "00000000-0000-4000-8000-000000000001",
   senderName: "Alex",
   recipientLabel: "casa",
   familyMembers: ["Mamá"],
@@ -25,6 +25,7 @@ const SETTINGS: FrameSettingsRecord = {
   welcomeOpenedAt: "2026-12-25T10:00:00Z",
   lastSeenFrameAt: null,
   lastPushSentAt: null,
+  reloadNonce: 0,
   syncVersion: 1,
   updatedAt: "2026-12-25T10:00:00Z",
 };

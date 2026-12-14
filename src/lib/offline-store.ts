@@ -8,8 +8,16 @@ export interface CachedFrameState {
 
 const DB_NAME = "cerquica-offline";
 const STORE_NAME = "frame_state";
-const STATE_KEY = "latest";
-const LS_FALLBACK_KEY = "cerquica_frame_state_v1";
+const DEFAULT_STATE_KEY = "latest";
+const LS_FALLBACK_PREFIX = "cerquica_frame_state_v1";
+
+function stateKeyForFrame(frameId?: string): string {
+  return frameId ? `frame:${frameId}` : DEFAULT_STATE_KEY;
+}
+
+function lsKeyForFrame(frameId?: string): string {
+  return frameId ? `${LS_FALLBACK_PREFIX}:${frameId}` : LS_FALLBACK_PREFIX;
+}
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -30,13 +38,14 @@ function openDb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveCachedFrameState(state: CachedFrameState): Promise<void> {
+export async function saveCachedFrameState(state: CachedFrameState, frameId?: string): Promise<void> {
+  const key = stateKeyForFrame(frameId);
   const db = await openDb();
   if (db) {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(state, STATE_KEY);
+        tx.objectStore(STORE_NAME).put(state, key);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -48,20 +57,21 @@ export async function saveCachedFrameState(state: CachedFrameState): Promise<voi
   }
   if (typeof localStorage !== "undefined") {
     try {
-      localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(state));
+      localStorage.setItem(lsKeyForFrame(frameId), JSON.stringify(state));
     } catch {
       // Ignore quota errors
     }
   }
 }
 
-export async function loadCachedFrameState(): Promise<CachedFrameState | null> {
+export async function loadCachedFrameState(frameId?: string): Promise<CachedFrameState | null> {
+  const key = stateKeyForFrame(frameId);
   const db = await openDb();
   if (db) {
     const data = await new Promise<CachedFrameState | null>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readonly");
-        const req = tx.objectStore(STORE_NAME).get(STATE_KEY);
+        const req = tx.objectStore(STORE_NAME).get(key);
         req.onsuccess = () => resolve((req.result as CachedFrameState | undefined) ?? null);
         req.onerror = () => resolve(null);
       } catch {
@@ -73,7 +83,7 @@ export async function loadCachedFrameState(): Promise<CachedFrameState | null> {
   }
   if (typeof localStorage !== "undefined") {
     try {
-      const raw = localStorage.getItem(LS_FALLBACK_KEY);
+      const raw = localStorage.getItem(lsKeyForFrame(frameId));
       return raw ? (JSON.parse(raw) as CachedFrameState) : null;
     } catch {
       return null;
@@ -82,13 +92,14 @@ export async function loadCachedFrameState(): Promise<CachedFrameState | null> {
   return null;
 }
 
-export async function clearCachedFrameState(): Promise<void> {
+export async function clearCachedFrameState(frameId?: string): Promise<void> {
+  const key = stateKeyForFrame(frameId);
   const db = await openDb();
   if (db) {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).delete(STATE_KEY);
+        tx.objectStore(STORE_NAME).delete(key);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -99,7 +110,7 @@ export async function clearCachedFrameState(): Promise<void> {
   }
   if (typeof localStorage !== "undefined") {
     try {
-      localStorage.removeItem(LS_FALLBACK_KEY);
+      localStorage.removeItem(lsKeyForFrame(frameId));
     } catch {
       // Ignore
     }

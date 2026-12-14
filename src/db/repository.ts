@@ -1,9 +1,18 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, or, sql } from "drizzle-orm";
 import type { CerquicaDb } from "./index";
-import { frameSettings, memories, pushSubscriptions, reactions } from "./schema";
+import { DEFAULT_FRAME_ID, frames, frameSettings, memories, pushSubscriptions, reactions } from "./schema";
+
+export interface FrameRecord {
+  id: string;
+  name: string;
+  pairCode: string;
+  isDefault: boolean;
+  createdAt: string;
+}
 
 export interface MemoryRecord {
   id: string;
+  frameId?: string;
   type: "photo" | "video" | "note";
   caption: string | null;
   location: string | null;
@@ -15,12 +24,14 @@ export interface MemoryRecord {
   width: number | null;
   height: number | null;
   durationSec: number | null;
+  sizeBytes?: number | null;
   forMorning: boolean;
   seenAt: string | null;
   createdAt: string;
 }
 
 export interface NewMemoryInput {
+  frameId?: string;
   type: "photo" | "video" | "note";
   caption?: string | null;
   location?: string | null;
@@ -32,12 +43,14 @@ export interface NewMemoryInput {
   width?: number | null;
   height?: number | null;
   durationSec?: number | null;
+  sizeBytes?: number | null;
   forMorning?: boolean;
   createdAt?: string;
 }
 
 export interface ReactionRecord {
   id: string;
+  frameId?: string;
   memoryId: string | null;
   kind: "miss_you" | "heart";
   fromMember: string | null;
@@ -45,7 +58,7 @@ export interface ReactionRecord {
 }
 
 export interface FrameSettingsRecord {
-  id: number;
+  frameId: string;
   senderName: string;
   recipientLabel: string;
   familyMembers: string[];
@@ -66,12 +79,13 @@ export interface FrameSettingsRecord {
   welcomeOpenedAt: string | null;
   lastSeenFrameAt: string | null;
   lastPushSentAt: string | null;
+  reloadNonce: number;
   syncVersion: number;
   updatedAt: string;
 }
 
 export type UpdateSettingsInput = Partial<
-  Omit<FrameSettingsRecord, "id" | "syncVersion" | "updatedAt" | "lastSeenFrameAt" | "lastPushSentAt">
+  Omit<FrameSettingsRecord, "frameId" | "reloadNonce" | "syncVersion" | "updatedAt" | "lastSeenFrameAt" | "lastPushSentAt">
 >;
 
 export interface PushSubscriptionRecord {
@@ -84,11 +98,34 @@ export interface PushSubscriptionRecord {
 }
 
 export interface CerquicaRepository {
-  getSettings(): Promise<FrameSettingsRecord>;
-  updateSettings(patch: UpdateSettingsInput, options?: { bumpSync?: boolean }): Promise<FrameSettingsRecord>;
-  listMemories(): Promise<MemoryRecord[]>;
+  listFrames(): Promise<FrameRecord[]>;
+  getDefaultFrame(): Promise<FrameRecord>;
+  getFrameById(frameId: string): Promise<FrameRecord | null>;
+  findFrameByPairCode(pairCode: string): Promise<FrameRecord | null>;
+  createFrame(input: {
+    name: string;
+    recipientLabel?: string;
+    pairCode?: string;
+    copyFromFrameId?: string;
+  }): Promise<{ frame: FrameRecord; settings: FrameSettingsRecord }>;
+  renameFrame(frameId: string, name: string): Promise<FrameRecord | null>;
+  deleteFrame(frameId: string): Promise<{ deleted: boolean; orphanMediaKeys: string[] }>;
+
+  getSettings(frameId?: string): Promise<FrameSettingsRecord>;
+  updateSettings(
+    patch: UpdateSettingsInput,
+    options?: { bumpSync?: boolean; frameId?: string }
+  ): Promise<FrameSettingsRecord>;
+  triggerRemoteReload(frameId?: string): Promise<{ syncVersion: number; reloadNonce: number }>;
+
+  listMemories(frameId?: string): Promise<MemoryRecord[]>;
+  listAllMemories(): Promise<MemoryRecord[]>;
   getMemoryById(id: string): Promise<MemoryRecord | null>;
   createMemory(input: NewMemoryInput): Promise<{ memory: MemoryRecord; syncVersion: number }>;
+  createMemoriesForFrames(
+    frameIds: string[],
+    input: Omit<NewMemoryInput, "frameId">
+  ): Promise<{ memories: MemoryRecord[]; syncVersions: Array<{ frameId: string; syncVersion: number }> }>;
   updateMemory(
     id: string,
     patch: {
@@ -100,12 +137,20 @@ export interface CerquicaRepository {
     }
   ): Promise<{ memory: MemoryRecord | null; syncVersion?: number }>;
   deleteMemory(id: string): Promise<{ deleted: MemoryRecord | null; syncVersion?: number }>;
+  countMediaKeyReferences(key: string): Promise<number>;
+  frameOwnsMediaKey(frameId: string, key: string): Promise<boolean>;
+
   markMemorySeen(id: string): Promise<MemoryRecord | null>;
-  markWelcomeOpened(): Promise<FrameSettingsRecord>;
-  touchFrameLastSeen(): Promise<void>;
-  createReaction(input: { kind: "miss_you" | "heart"; memoryId?: string | null; fromMember?: string | null }): Promise<ReactionRecord>;
-  listRecentReactions(limit?: number): Promise<ReactionRecord[]>;
-  tryClaimPushSlot(cooldownSeconds: number, now?: Date): Promise<boolean>;
+  markWelcomeOpened(frameId?: string): Promise<FrameSettingsRecord>;
+  touchFrameLastSeen(frameId?: string): Promise<void>;
+  createReaction(input: {
+    frameId?: string;
+    kind: "miss_you" | "heart";
+    memoryId?: string | null;
+    fromMember?: string | null;
+  }): Promise<ReactionRecord>;
+  listRecentReactions(limit?: number, frameId?: string): Promise<ReactionRecord[]>;
+  tryClaimPushSlot(cooldownSeconds: number, now?: Date, frameId?: string): Promise<boolean>;
   upsertPushSubscription(sub: { endpoint: string; p256dh: string; auth: string; userAgent?: string | null }): Promise<void>;
   deletePushSubscription(endpoint: string): Promise<void>;
   listPushSubscriptions(): Promise<PushSubscriptionRecord[]>;
@@ -114,14 +159,32 @@ export interface CerquicaRepository {
 const DEFAULT_WELCOME_LETTER =
   "A partir de hoy, esta es vuestra ventana a mi viaje. Cada vez que miréis el marco, estaré un poco más cerquica.";
 
+function generatePairCode(): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return `CERQ-${hex}`;
+}
+
 function toIso(value: Date | string | null | undefined): string | null {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function mapFrameRow(row: typeof frames.$inferSelect): FrameRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    pairCode: row.pairCode,
+    isDefault: row.isDefault,
+    createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
+  };
+}
+
 function mapMemoryRow(row: typeof memories.$inferSelect): MemoryRecord {
   return {
     id: row.id,
+    frameId: row.frameId,
     type: row.type,
     caption: row.caption ?? null,
     location: row.location ?? null,
@@ -133,6 +196,7 @@ function mapMemoryRow(row: typeof memories.$inferSelect): MemoryRecord {
     width: row.width ?? null,
     height: row.height ?? null,
     durationSec: row.durationSec ?? null,
+    sizeBytes: row.sizeBytes ?? null,
     forMorning: row.forMorning,
     seenAt: toIso(row.seenAt),
     createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
@@ -141,7 +205,7 @@ function mapMemoryRow(row: typeof memories.$inferSelect): MemoryRecord {
 
 function mapSettingsRow(row: typeof frameSettings.$inferSelect): FrameSettingsRecord {
   return {
-    id: row.id,
+    frameId: row.frameId,
     senderName: row.senderName,
     recipientLabel: row.recipientLabel,
     familyMembers: Array.isArray(row.familyMembers) ? row.familyMembers : [],
@@ -162,43 +226,189 @@ function mapSettingsRow(row: typeof frameSettings.$inferSelect): FrameSettingsRe
     welcomeOpenedAt: toIso(row.welcomeOpenedAt),
     lastSeenFrameAt: toIso(row.lastSeenFrameAt),
     lastPushSentAt: toIso(row.lastPushSentAt),
+    reloadNonce: row.reloadNonce,
     syncVersion: row.syncVersion,
     updatedAt: toIso(row.updatedAt) ?? new Date().toISOString(),
   };
 }
 
 export function createDbRepository(db: CerquicaDb): CerquicaRepository {
-  async function ensureSettings(): Promise<FrameSettingsRecord> {
-    const rows = await db.select().from(frameSettings).where(eq(frameSettings.id, 1)).limit(1);
+  async function ensureDefaultFrame(): Promise<FrameRecord> {
+    const existing = await db.select().from(frames).where(eq(frames.id, DEFAULT_FRAME_ID)).limit(1);
+    if (existing[0]) return mapFrameRow(existing[0]);
+
+    const byDefault = await db.select().from(frames).where(eq(frames.isDefault, true)).limit(1);
+    if (byDefault[0]) return mapFrameRow(byDefault[0]);
+
+    const inserted = await db
+      .insert(frames)
+      .values({
+        id: DEFAULT_FRAME_ID,
+        name: "Casa",
+        pairCode: "default",
+        isDefault: true,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (inserted[0]) return mapFrameRow(inserted[0]);
+
+    const retry = await db.select().from(frames).where(eq(frames.id, DEFAULT_FRAME_ID)).limit(1);
+    return mapFrameRow(retry[0]);
+  }
+
+  async function ensureSettings(frameId: string = DEFAULT_FRAME_ID): Promise<FrameSettingsRecord> {
+    if (frameId === DEFAULT_FRAME_ID) {
+      await ensureDefaultFrame();
+    }
+    const rows = await db.select().from(frameSettings).where(eq(frameSettings.frameId, frameId)).limit(1);
     if (rows[0]) return mapSettingsRow(rows[0]);
     const inserted = await db
       .insert(frameSettings)
-      .values({ id: 1 })
+      .values({ frameId })
       .onConflictDoNothing()
       .returning();
     if (inserted[0]) return mapSettingsRow(inserted[0]);
-    const retry = await db.select().from(frameSettings).where(eq(frameSettings.id, 1)).limit(1);
+    const retry = await db.select().from(frameSettings).where(eq(frameSettings.frameId, frameId)).limit(1);
     return mapSettingsRow(retry[0]);
   }
 
-  async function bumpSyncVersion(): Promise<number> {
-    await ensureSettings();
+  async function bumpSyncVersion(frameId: string = DEFAULT_FRAME_ID): Promise<number> {
+    await ensureSettings(frameId);
     const updated = await db
       .update(frameSettings)
       .set({
         syncVersion: sql`${frameSettings.syncVersion} + 1`,
         updatedAt: new Date(),
       })
-      .where(eq(frameSettings.id, 1))
+      .where(eq(frameSettings.frameId, frameId))
       .returning({ syncVersion: frameSettings.syncVersion });
     return updated[0].syncVersion;
   }
 
+  async function countMediaKeyRefs(key: string): Promise<number> {
+    const rows = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(memories)
+      .where(or(eq(memories.mediaKey, key), eq(memories.thumbKey, key)));
+    return Number(rows[0]?.count ?? 0);
+  }
+
   return {
+    async listFrames() {
+      await ensureDefaultFrame();
+      const rows = await db
+        .select()
+        .from(frames)
+        .orderBy(desc(frames.isDefault), asc(frames.createdAt));
+      return rows.map(mapFrameRow);
+    },
+
+    getDefaultFrame: ensureDefaultFrame,
+
+    async getFrameById(frameId) {
+      if (frameId === DEFAULT_FRAME_ID) {
+        return ensureDefaultFrame();
+      }
+      const rows = await db.select().from(frames).where(eq(frames.id, frameId)).limit(1);
+      return rows[0] ? mapFrameRow(rows[0]) : null;
+    },
+
+    async findFrameByPairCode(pairCode) {
+      const clean = pairCode.trim();
+      if (!clean) return null;
+      const rows = await db.select().from(frames).where(eq(frames.pairCode, clean)).limit(1);
+      return rows[0] ? mapFrameRow(rows[0]) : null;
+    },
+
+    async createFrame(input) {
+      await ensureDefaultFrame();
+      const name = input.name.trim() || "Nuevo marco";
+      const pairCode = (input.pairCode?.trim() || generatePairCode());
+      const created = await db
+        .insert(frames)
+        .values({
+          name,
+          pairCode,
+          isDefault: false,
+        })
+        .returning();
+      const frame = mapFrameRow(created[0]);
+
+      const sourceSettings = await ensureSettings(input.copyFromFrameId ?? DEFAULT_FRAME_ID);
+      const settingsRows = await db
+        .insert(frameSettings)
+        .values({
+          frameId: frame.id,
+          senderName: sourceSettings.senderName,
+          recipientLabel: input.recipientLabel?.trim() || name,
+          familyMembers: [],
+          setupCompleted: true,
+          albumMode: "slideshow",
+          pinnedMemoryId: null,
+          slideshowIntervalSec: sourceSettings.slideshowIntervalSec,
+          returnDate: sourceSettings.returnDate,
+          erasmusCity: sourceSettings.erasmusCity,
+          erasmusLat: sourceSettings.erasmusLat,
+          erasmusLon: sourceSettings.erasmusLon,
+          homeCity: sourceSettings.homeCity,
+          homeLat: sourceSettings.homeLat,
+          homeLon: sourceSettings.homeLon,
+          nightStart: sourceSettings.nightStart,
+          nightEnd: sourceSettings.nightEnd,
+          welcomeLetter: DEFAULT_WELCOME_LETTER,
+          welcomeOpenedAt: null,
+          reloadNonce: 0,
+          syncVersion: 1,
+        })
+        .returning();
+
+      return { frame, settings: mapSettingsRow(settingsRows[0]) };
+    },
+
+    async renameFrame(frameId, name) {
+      const clean = name.trim();
+      if (!clean) return null;
+      const rows = await db
+        .update(frames)
+        .set({ name: clean })
+        .where(eq(frames.id, frameId))
+        .returning();
+      return rows[0] ? mapFrameRow(rows[0]) : null;
+    },
+
+    async deleteFrame(frameId) {
+      const allFrames = await this.listFrames();
+      const target = allFrames.find((f) => f.id === frameId);
+      if (!target || target.isDefault || allFrames.length <= 1) {
+        return { deleted: false, orphanMediaKeys: [] };
+      }
+
+      const frameMemories = await db
+        .select({ mediaKey: memories.mediaKey, thumbKey: memories.thumbKey })
+        .from(memories)
+        .where(eq(memories.frameId, frameId));
+      const candidateKeys = new Set<string>();
+      for (const m of frameMemories) {
+        if (m.mediaKey) candidateKeys.add(m.mediaKey);
+        if (m.thumbKey) candidateKeys.add(m.thumbKey);
+      }
+
+      await db.delete(frames).where(eq(frames.id, frameId));
+
+      const orphanMediaKeys: string[] = [];
+      for (const key of candidateKeys) {
+        if ((await countMediaKeyRefs(key)) === 0) {
+          orphanMediaKeys.push(key);
+        }
+      }
+      return { deleted: true, orphanMediaKeys };
+    },
+
     getSettings: ensureSettings,
 
     async updateSettings(patch, options) {
-      await ensureSettings();
+      const frameId = options?.frameId ?? DEFAULT_FRAME_ID;
+      await ensureSettings(frameId);
       const bumpSync = options?.bumpSync ?? true;
       const updateValues: Record<string, unknown> = { updatedAt: new Date() };
       if (patch.senderName !== undefined) updateValues.senderName = patch.senderName;
@@ -227,12 +437,38 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       const rows = await db
         .update(frameSettings)
         .set(updateValues)
-        .where(eq(frameSettings.id, 1))
+        .where(eq(frameSettings.frameId, frameId))
         .returning();
       return mapSettingsRow(rows[0]);
     },
 
-    async listMemories() {
+    async triggerRemoteReload(frameId = DEFAULT_FRAME_ID) {
+      await ensureSettings(frameId);
+      const rows = await db
+        .update(frameSettings)
+        .set({
+          reloadNonce: sql`${frameSettings.reloadNonce} + 1`,
+          syncVersion: sql`${frameSettings.syncVersion} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(eq(frameSettings.frameId, frameId))
+        .returning({
+          syncVersion: frameSettings.syncVersion,
+          reloadNonce: frameSettings.reloadNonce,
+        });
+      return rows[0];
+    },
+
+    async listMemories(frameId = DEFAULT_FRAME_ID) {
+      const rows = await db
+        .select()
+        .from(memories)
+        .where(eq(memories.frameId, frameId))
+        .orderBy(desc(memories.createdAt));
+      return rows.map(mapMemoryRow);
+    },
+
+    async listAllMemories() {
       const rows = await db.select().from(memories).orderBy(desc(memories.createdAt));
       return rows.map(mapMemoryRow);
     },
@@ -243,9 +479,12 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
     },
 
     async createMemory(input) {
+      const frameId = input.frameId ?? DEFAULT_FRAME_ID;
+      await ensureSettings(frameId);
       const rows = await db
         .insert(memories)
         .values({
+          frameId,
           type: input.type,
           caption: input.caption ?? null,
           location: input.location ?? null,
@@ -257,12 +496,25 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
           width: input.width ?? null,
           height: input.height ?? null,
           durationSec: input.durationSec ?? null,
+          sizeBytes: input.sizeBytes ?? null,
           forMorning: input.forMorning ?? false,
           ...(input.createdAt ? { createdAt: new Date(input.createdAt) } : {}),
         })
         .returning();
-      const syncVersion = await bumpSyncVersion();
+      const syncVersion = await bumpSyncVersion(frameId);
       return { memory: mapMemoryRow(rows[0]), syncVersion };
+    },
+
+    async createMemoriesForFrames(frameIds, input) {
+      const uniqueIds = Array.from(new Set(frameIds.length > 0 ? frameIds : [DEFAULT_FRAME_ID]));
+      const createdMemories: MemoryRecord[] = [];
+      const syncVersions: Array<{ frameId: string; syncVersion: number }> = [];
+      for (const frameId of uniqueIds) {
+        const res = await this.createMemory({ ...input, frameId });
+        createdMemories.push(res.memory);
+        syncVersions.push({ frameId, syncVersion: res.syncVersion });
+      }
+      return { memories: createdMemories, syncVersions };
     },
 
     async updateMemory(id, patch) {
@@ -274,22 +526,35 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       if (patch.createdAt !== undefined) updateValues.createdAt = new Date(patch.createdAt);
       const rows = await db.update(memories).set(updateValues).where(eq(memories.id, id)).returning();
       if (!rows[0]) return { memory: null };
-      const syncVersion = await bumpSyncVersion();
+      const syncVersion = await bumpSyncVersion(rows[0].frameId);
       return { memory: mapMemoryRow(rows[0]), syncVersion };
     },
 
     async deleteMemory(id) {
-      const settings = await ensureSettings();
       const deletedRows = await db.delete(memories).where(eq(memories.id, id)).returning();
       if (!deletedRows[0]) return { deleted: null };
+      const deleted = mapMemoryRow(deletedRows[0]);
+      const frameId = deleted.frameId ?? DEFAULT_FRAME_ID;
+      const settings = await ensureSettings(frameId);
       if (settings.pinnedMemoryId === id) {
         await db
           .update(frameSettings)
           .set({ albumMode: "slideshow", pinnedMemoryId: null, updatedAt: new Date() })
-          .where(eq(frameSettings.id, 1));
+          .where(eq(frameSettings.frameId, frameId));
       }
-      const syncVersion = await bumpSyncVersion();
-      return { deleted: mapMemoryRow(deletedRows[0]), syncVersion };
+      const syncVersion = await bumpSyncVersion(frameId);
+      return { deleted, syncVersion };
+    },
+
+    countMediaKeyReferences: countMediaKeyRefs,
+
+    async frameOwnsMediaKey(frameId, key) {
+      const rows = await db
+        .select({ id: memories.id })
+        .from(memories)
+        .where(and(eq(memories.frameId, frameId), or(eq(memories.mediaKey, key), eq(memories.thumbKey, key))))
+        .limit(1);
+      return rows.length > 0;
     },
 
     async markMemorySeen(id) {
@@ -301,25 +566,27 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       return rows[0] ? mapMemoryRow(rows[0]) : null;
     },
 
-    async markWelcomeOpened() {
-      await ensureSettings();
+    async markWelcomeOpened(frameId = DEFAULT_FRAME_ID) {
+      await ensureSettings(frameId);
       const rows = await db
         .update(frameSettings)
         .set({ welcomeOpenedAt: sql`COALESCE(${frameSettings.welcomeOpenedAt}, NOW())`, updatedAt: new Date() })
-        .where(eq(frameSettings.id, 1))
+        .where(eq(frameSettings.frameId, frameId))
         .returning();
       return mapSettingsRow(rows[0]);
     },
 
-    async touchFrameLastSeen() {
-      await ensureSettings();
-      await db.update(frameSettings).set({ lastSeenFrameAt: new Date() }).where(eq(frameSettings.id, 1));
+    async touchFrameLastSeen(frameId = DEFAULT_FRAME_ID) {
+      await ensureSettings(frameId);
+      await db.update(frameSettings).set({ lastSeenFrameAt: new Date() }).where(eq(frameSettings.frameId, frameId));
     },
 
     async createReaction(input) {
+      const frameId = input.frameId ?? DEFAULT_FRAME_ID;
       const rows = await db
         .insert(reactions)
         .values({
+          frameId,
           kind: input.kind,
           memoryId: input.memoryId ?? null,
           fromMember: input.fromMember ?? null,
@@ -328,6 +595,7 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       const r = rows[0];
       return {
         id: r.id,
+        frameId: r.frameId,
         memoryId: r.memoryId ?? null,
         kind: r.kind,
         fromMember: r.fromMember ?? null,
@@ -335,10 +603,16 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       };
     },
 
-    async listRecentReactions(limit = 20) {
-      const rows = await db.select().from(reactions).orderBy(desc(reactions.createdAt)).limit(limit);
+    async listRecentReactions(limit = 20, frameId = DEFAULT_FRAME_ID) {
+      const rows = await db
+        .select()
+        .from(reactions)
+        .where(eq(reactions.frameId, frameId))
+        .orderBy(desc(reactions.createdAt))
+        .limit(limit);
       return rows.map((r) => ({
         id: r.id,
+        frameId: r.frameId,
         memoryId: r.memoryId ?? null,
         kind: r.kind,
         fromMember: r.fromMember ?? null,
@@ -346,16 +620,16 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       }));
     },
 
-    async tryClaimPushSlot(cooldownSeconds, now = new Date()) {
-      await ensureSettings();
+    async tryClaimPushSlot(cooldownSeconds, now = new Date(), frameId = DEFAULT_FRAME_ID) {
+      await ensureSettings(frameId);
       const cutoff = new Date(now.getTime() - cooldownSeconds * 1000);
       const rows = await db
         .update(frameSettings)
         .set({ lastPushSentAt: now })
         .where(
-          sql`${frameSettings.id} = 1 AND (${frameSettings.lastPushSentAt} IS NULL OR ${frameSettings.lastPushSentAt} <= ${cutoff})`
+          sql`${frameSettings.frameId} = ${frameId} AND (${frameSettings.lastPushSentAt} IS NULL OR ${frameSettings.lastPushSentAt} <= ${cutoff})`
         )
-        .returning({ id: frameSettings.id });
+        .returning({ frameId: frameSettings.frameId });
       return rows.length > 0;
     },
 
@@ -392,9 +666,9 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
   };
 }
 
-export function createInMemoryRepository(): CerquicaRepository {
-  let settings: FrameSettingsRecord = {
-    id: 1,
+function makeDefaultSettings(frameId: string, overrides: Partial<FrameSettingsRecord> = {}): FrameSettingsRecord {
+  return {
+    frameId,
     senderName: "Tu persona",
     recipientLabel: "casa",
     familyMembers: [],
@@ -415,33 +689,170 @@ export function createInMemoryRepository(): CerquicaRepository {
     welcomeOpenedAt: null,
     lastSeenFrameAt: null,
     lastPushSentAt: null,
+    reloadNonce: 0,
     syncVersion: 1,
     updatedAt: new Date().toISOString(),
+    ...overrides,
   };
+}
 
+export function createInMemoryRepository(): CerquicaRepository {
+  const frameList: FrameRecord[] = [
+    {
+      id: DEFAULT_FRAME_ID,
+      name: "Casa",
+      pairCode: "default",
+      isDefault: true,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  const settingsMap = new Map<string, FrameSettingsRecord>([
+    [DEFAULT_FRAME_ID, makeDefaultSettings(DEFAULT_FRAME_ID)],
+  ]);
   const memoryList: MemoryRecord[] = [];
   const reactionList: ReactionRecord[] = [];
   const subMap = new Map<string, PushSubscriptionRecord>();
 
+  function getOrCreateSettings(frameId: string): FrameSettingsRecord {
+    const existing = settingsMap.get(frameId);
+    if (existing) return existing;
+    const created = makeDefaultSettings(frameId);
+    settingsMap.set(frameId, created);
+    return created;
+  }
+
   return {
-    async getSettings() {
-      return { ...settings, familyMembers: [...settings.familyMembers] };
+    async listFrames() {
+      return frameList.map((f) => ({ ...f }));
+    },
+
+    async getDefaultFrame() {
+      const def = frameList.find((f) => f.isDefault) ?? frameList[0];
+      return { ...def };
+    },
+
+    async getFrameById(frameId) {
+      const found = frameList.find((f) => f.id === frameId);
+      return found ? { ...found } : null;
+    },
+
+    async findFrameByPairCode(pairCode) {
+      const clean = pairCode.trim();
+      if (!clean) return null;
+      const found = frameList.find((f) => f.pairCode === clean);
+      return found ? { ...found } : null;
+    },
+
+    async createFrame(input) {
+      const name = input.name.trim() || "Nuevo marco";
+      const frame: FrameRecord = {
+        id: crypto.randomUUID(),
+        name,
+        pairCode: input.pairCode?.trim() || generatePairCode(),
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+      };
+      frameList.push(frame);
+      const source = getOrCreateSettings(input.copyFromFrameId ?? DEFAULT_FRAME_ID);
+      const settings = makeDefaultSettings(frame.id, {
+        senderName: source.senderName,
+        recipientLabel: input.recipientLabel?.trim() || name,
+        familyMembers: [],
+        setupCompleted: true,
+        slideshowIntervalSec: source.slideshowIntervalSec,
+        returnDate: source.returnDate,
+        erasmusCity: source.erasmusCity,
+        erasmusLat: source.erasmusLat,
+        erasmusLon: source.erasmusLon,
+        homeCity: source.homeCity,
+        homeLat: source.homeLat,
+        homeLon: source.homeLon,
+        nightStart: source.nightStart,
+        nightEnd: source.nightEnd,
+      });
+      settingsMap.set(frame.id, settings);
+      return { frame: { ...frame }, settings: { ...settings, familyMembers: [...settings.familyMembers] } };
+    },
+
+    async renameFrame(frameId, name) {
+      const clean = name.trim();
+      if (!clean) return null;
+      const frame = frameList.find((f) => f.id === frameId);
+      if (!frame) return null;
+      frame.name = clean;
+      return { ...frame };
+    },
+
+    async deleteFrame(frameId) {
+      const idx = frameList.findIndex((f) => f.id === frameId);
+      if (idx === -1 || frameList[idx].isDefault || frameList.length <= 1) {
+        return { deleted: false, orphanMediaKeys: [] };
+      }
+      const candidateKeys = new Set<string>();
+      for (let i = memoryList.length - 1; i >= 0; i--) {
+        const m = memoryList[i];
+        if ((m.frameId ?? DEFAULT_FRAME_ID) === frameId) {
+          if (m.mediaKey) candidateKeys.add(m.mediaKey);
+          if (m.thumbKey) candidateKeys.add(m.thumbKey);
+          memoryList.splice(i, 1);
+        }
+      }
+      for (let i = reactionList.length - 1; i >= 0; i--) {
+        if ((reactionList[i].frameId ?? DEFAULT_FRAME_ID) === frameId) {
+          reactionList.splice(i, 1);
+        }
+      }
+      settingsMap.delete(frameId);
+      frameList.splice(idx, 1);
+
+      const orphanMediaKeys: string[] = [];
+      for (const key of candidateKeys) {
+        const refs = memoryList.filter((m) => m.mediaKey === key || m.thumbKey === key).length;
+        if (refs === 0) orphanMediaKeys.push(key);
+      }
+      return { deleted: true, orphanMediaKeys };
+    },
+
+    async getSettings(frameId = DEFAULT_FRAME_ID) {
+      const s = getOrCreateSettings(frameId);
+      return { ...s, familyMembers: [...s.familyMembers] };
     },
 
     async updateSettings(patch, options) {
+      const frameId = options?.frameId ?? DEFAULT_FRAME_ID;
       const bumpSync = options?.bumpSync ?? true;
-      settings = {
-        ...settings,
+      const current = getOrCreateSettings(frameId);
+      const next: FrameSettingsRecord = {
+        ...current,
         ...patch,
-        familyMembers: patch.familyMembers ? [...patch.familyMembers] : [...settings.familyMembers],
-        syncVersion: bumpSync ? settings.syncVersion + 1 : settings.syncVersion,
+        frameId,
+        familyMembers: patch.familyMembers ? [...patch.familyMembers] : [...current.familyMembers],
+        syncVersion: bumpSync ? current.syncVersion + 1 : current.syncVersion,
         updatedAt: new Date().toISOString(),
       };
-      return { ...settings, familyMembers: [...settings.familyMembers] };
+      settingsMap.set(frameId, next);
+      return { ...next, familyMembers: [...next.familyMembers] };
     },
 
-    async listMemories() {
-      return [...memoryList].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    async triggerRemoteReload(frameId = DEFAULT_FRAME_ID) {
+      const current = getOrCreateSettings(frameId);
+      current.reloadNonce += 1;
+      current.syncVersion += 1;
+      current.updatedAt = new Date().toISOString();
+      return { syncVersion: current.syncVersion, reloadNonce: current.reloadNonce };
+    },
+
+    async listMemories(frameId = DEFAULT_FRAME_ID) {
+      return memoryList
+        .filter((m) => (m.frameId ?? DEFAULT_FRAME_ID) === frameId)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .map((m) => ({ ...m }));
+    },
+
+    async listAllMemories() {
+      return [...memoryList]
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .map((m) => ({ ...m }));
     },
 
     async getMemoryById(id) {
@@ -450,8 +861,11 @@ export function createInMemoryRepository(): CerquicaRepository {
     },
 
     async createMemory(input) {
+      const frameId = input.frameId ?? DEFAULT_FRAME_ID;
+      const settings = getOrCreateSettings(frameId);
       const memory: MemoryRecord = {
         id: crypto.randomUUID(),
+        frameId,
         type: input.type,
         caption: input.caption ?? null,
         location: input.location ?? null,
@@ -463,6 +877,7 @@ export function createInMemoryRepository(): CerquicaRepository {
         width: input.width ?? null,
         height: input.height ?? null,
         durationSec: input.durationSec ?? null,
+        sizeBytes: input.sizeBytes ?? null,
         forMorning: input.forMorning ?? false,
         seenAt: null,
         createdAt: input.createdAt ?? new Date().toISOString(),
@@ -473,10 +888,24 @@ export function createInMemoryRepository(): CerquicaRepository {
       return { memory: { ...memory }, syncVersion: settings.syncVersion };
     },
 
+    async createMemoriesForFrames(frameIds, input) {
+      const uniqueIds = Array.from(new Set(frameIds.length > 0 ? frameIds : [DEFAULT_FRAME_ID]));
+      const createdMemories: MemoryRecord[] = [];
+      const syncVersions: Array<{ frameId: string; syncVersion: number }> = [];
+      for (const frameId of uniqueIds) {
+        const res = await this.createMemory({ ...input, frameId });
+        createdMemories.push(res.memory);
+        syncVersions.push({ frameId, syncVersion: res.syncVersion });
+      }
+      return { memories: createdMemories, syncVersions };
+    },
+
     async updateMemory(id, patch) {
       const idx = memoryList.findIndex((m) => m.id === id);
       if (idx === -1) return { memory: null };
       memoryList[idx] = { ...memoryList[idx], ...patch };
+      const frameId = memoryList[idx].frameId ?? DEFAULT_FRAME_ID;
+      const settings = getOrCreateSettings(frameId);
       settings.syncVersion += 1;
       settings.updatedAt = new Date().toISOString();
       return { memory: { ...memoryList[idx] }, syncVersion: settings.syncVersion };
@@ -486,6 +915,8 @@ export function createInMemoryRepository(): CerquicaRepository {
       const idx = memoryList.findIndex((m) => m.id === id);
       if (idx === -1) return { deleted: null };
       const [deleted] = memoryList.splice(idx, 1);
+      const frameId = deleted.frameId ?? DEFAULT_FRAME_ID;
+      const settings = getOrCreateSettings(frameId);
       if (settings.pinnedMemoryId === id) {
         settings.pinnedMemoryId = null;
         settings.albumMode = "slideshow";
@@ -495,6 +926,16 @@ export function createInMemoryRepository(): CerquicaRepository {
       return { deleted, syncVersion: settings.syncVersion };
     },
 
+    async countMediaKeyReferences(key) {
+      return memoryList.filter((m) => m.mediaKey === key || m.thumbKey === key).length;
+    },
+
+    async frameOwnsMediaKey(frameId, key) {
+      return memoryList.some(
+        (m) => (m.frameId ?? DEFAULT_FRAME_ID) === frameId && (m.mediaKey === key || m.thumbKey === key)
+      );
+    },
+
     async markMemorySeen(id) {
       const item = memoryList.find((m) => m.id === id);
       if (!item) return null;
@@ -502,7 +943,8 @@ export function createInMemoryRepository(): CerquicaRepository {
       return { ...item };
     },
 
-    async markWelcomeOpened() {
+    async markWelcomeOpened(frameId = DEFAULT_FRAME_ID) {
+      const settings = getOrCreateSettings(frameId);
       if (!settings.welcomeOpenedAt) {
         settings.welcomeOpenedAt = new Date().toISOString();
         settings.updatedAt = settings.welcomeOpenedAt;
@@ -510,13 +952,16 @@ export function createInMemoryRepository(): CerquicaRepository {
       return { ...settings, familyMembers: [...settings.familyMembers] };
     },
 
-    async touchFrameLastSeen() {
+    async touchFrameLastSeen(frameId = DEFAULT_FRAME_ID) {
+      const settings = getOrCreateSettings(frameId);
       settings.lastSeenFrameAt = new Date().toISOString();
     },
 
     async createReaction(input) {
+      const frameId = input.frameId ?? DEFAULT_FRAME_ID;
       const reaction: ReactionRecord = {
         id: crypto.randomUUID(),
+        frameId,
         memoryId: input.memoryId ?? null,
         kind: input.kind,
         fromMember: input.fromMember ?? null,
@@ -526,11 +971,15 @@ export function createInMemoryRepository(): CerquicaRepository {
       return { ...reaction };
     },
 
-    async listRecentReactions(limit = 20) {
-      return reactionList.slice(0, limit).map((r) => ({ ...r }));
+    async listRecentReactions(limit = 20, frameId = DEFAULT_FRAME_ID) {
+      return reactionList
+        .filter((r) => (r.frameId ?? DEFAULT_FRAME_ID) === frameId)
+        .slice(0, limit)
+        .map((r) => ({ ...r }));
     },
 
-    async tryClaimPushSlot(cooldownSeconds, now = new Date()) {
+    async tryClaimPushSlot(cooldownSeconds, now = new Date(), frameId = DEFAULT_FRAME_ID) {
+      const settings = getOrCreateSettings(frameId);
       const lastMs = settings.lastPushSentAt ? Date.parse(settings.lastPushSentAt) : 0;
       if (lastMs && now.getTime() - lastMs < cooldownSeconds * 1000) return false;
       settings.lastPushSentAt = now.toISOString();

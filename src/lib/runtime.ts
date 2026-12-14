@@ -57,14 +57,19 @@ export function getRuntime(): RuntimeServices {
 export async function publishSyncBestEffort(
   r2: R2Service,
   version: number,
-  latestMemoryId: string | null
+  latestMemoryId: string | null,
+  options?: { frameId?: string; reloadNonce?: number }
 ): Promise<void> {
   try {
-    await r2.publishSyncVersion({
-      version,
-      latestMemoryId,
-      updatedAt: new Date().toISOString(),
-    });
+    await r2.publishSyncVersion(
+      {
+        version,
+        latestMemoryId,
+        updatedAt: new Date().toISOString(),
+        ...(options?.reloadNonce !== undefined ? { reloadNonce: options.reloadNonce } : {}),
+      },
+      options?.frameId
+    );
   } catch (err) {
     console.warn("[cerquica] Failed to publish sync/version.json to R2:", err);
   }

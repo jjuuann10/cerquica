@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { getUnreadQueue } from "@/lib/frame-logic";
 import { getRuntime } from "@/lib/runtime";
 
 export async function GET(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
-
   const { repo } = getRuntime();
-  await repo.touchFrameLastSeen();
-  const [settings, memories] = await Promise.all([repo.getSettings(), repo.listMemories()]);
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  await repo.touchFrameLastSeen(auth.frameId);
+  const [settings, memories] = await Promise.all([
+    repo.getSettings(auth.frameId),
+    repo.listMemories(auth.frameId),
+  ]);
   const unreadQueue = getUnreadQueue(memories);
 
   return NextResponse.json({

@@ -23,13 +23,52 @@ import { VisorCuadro } from "./components/VisorCuadro";
 
 interface MarcoClientProps {
   r2PublicUrl: string;
+  previewFrameId?: string;
 }
 
 const SWIPE_UP_THRESHOLD_PX = 60;
 const SWIPE_HORIZONTAL_THRESHOLD_PX = 60;
 const COUNTDOWN_SLIDE_MS = 12_000;
 
-function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
+function appendQueryParam(url: string, key: string, value?: string): string {
+  if (!value) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+}
+
+function handleRemoteReloadIfNeeded(frameId: string, incomingNonce: number | undefined): boolean {
+  if (typeof window === "undefined" || typeof incomingNonce !== "number") return false;
+  const storageKey = `cerquica_reload_nonce_${frameId}`;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw === null) {
+      window.localStorage.setItem(storageKey, String(incomingNonce));
+      return false;
+    }
+    const known = Number(raw);
+    if (Number.isFinite(known) && incomingNonce > known) {
+      window.localStorage.setItem(storageKey, String(incomingNonce));
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        navigator.serviceWorker
+          .getRegistration()
+          .then((reg) => reg?.update())
+          .catch(() => {})
+          .finally(() => window.location.reload());
+      } else {
+        window.location.reload();
+      }
+      return true;
+    }
+    if (!Number.isFinite(known)) {
+      window.localStorage.setItem(storageKey, String(incomingNonce));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
+
+function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
   const [settings, setSettings] = useState<FrameSettingsRecord | null>(null);
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [weather, setWeather] = useState<WeatherInfo | null>(null);
@@ -79,7 +118,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         await Promise.all(
           toFlush.map(async (memoryId) => {
             try {
-              const ack = await fetch("/api/frame/seen", {
+              const ack = await fetch(appendQueryParam("/api/frame/seen", "frameId", previewFrameId), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ memoryId }),
@@ -92,7 +131,9 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         );
       }
 
-      const res = await fetch("/api/frame/state", { cache: "no-store" });
+      const res = await fetch(appendQueryParam("/api/frame/state", "frameId", previewFrameId), {
+        cache: "no-store",
+      });
       if (res.status === 401) {
         setUnpaired(true);
         return false;
@@ -102,6 +143,9 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         settings: FrameSettingsRecord;
         memories: MemoryRecord[];
       };
+      if (handleRemoteReloadIfNeeded(data.settings.frameId, data.settings.reloadNonce)) {
+        return true;
+      }
       const mergedMemories = data.memories.map((m) =>
         pendingSeenIdsRef.current.has(m.id) && !m.seenAt ? { ...m, seenAt: new Date().toISOString() } : m
       );
@@ -110,23 +154,26 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       setSettings(data.settings);
       setMemories(mergedMemories);
       syncVersionRef.current = data.settings.syncVersion;
-      void saveCachedFrameState({
-        settings: data.settings,
-        memories: mergedMemories,
-        savedAt: new Date().toISOString(),
-      });
+      void saveCachedFrameState(
+        {
+          settings: data.settings,
+          memories: mergedMemories,
+          savedAt: new Date().toISOString(),
+        },
+        previewFrameId ?? data.settings.frameId
+      );
       return true;
     } catch {
       setIsOffline(true);
       return false;
     }
-  }, []);
+  }, [previewFrameId]);
 
   // Boot: hydrate from IndexedDB immediately, then fetch live state
   useEffect(() => {
     let active = true;
     (async () => {
-      const cached = await loadCachedFrameState();
+      const cached = await loadCachedFrameState(previewFrameId);
       if (active && cached) {
         setSettings(cached.settings);
         setMemories(cached.memories);
@@ -139,7 +186,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     return () => {
       active = false;
     };
-  }, [fetchFullState]);
+  }, [fetchFullState, previewFrameId]);
 
   // Fetch Erasmus weather periodically (every 30 min) — only depends on city/coords, never whole settings object
   const erasmusCity = settings?.erasmusCity;
@@ -151,7 +198,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     let active = true;
     const loadWeather = async () => {
       try {
-        const res = await fetch("/api/frame/weather");
+        const res = await fetch(appendQueryParam("/api/frame/weather", "frameId", previewFrameId));
         if (!res.ok) return;
         const json = (await res.json()) as { weather: WeatherInfo | null };
         if (active) setWeather(json.weather);
@@ -165,7 +212,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       active = false;
       clearInterval(id);
     };
-  }, [erasmusCity, erasmusLat, erasmusLon, unpaired]);
+  }, [erasmusCity, erasmusLat, erasmusLon, unpaired, previewFrameId]);
 
   const frameState = useMemo(() => {
     if (!settings) return null;
@@ -215,7 +262,8 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     const poll = async () => {
       if (cancelled) return;
       try {
-        const res = await fetch(`/api/frame/sync?t=${Date.now()}`, { cache: "no-store" });
+        const syncUrl = appendQueryParam(`/api/frame/sync?t=${Date.now()}`, "frameId", previewFrameId);
+        const res = await fetch(syncUrl, { cache: "no-store" });
         if (res.status === 401) {
           setUnpaired(true);
           return;
@@ -223,7 +271,11 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         if (res.ok) {
           failureCount = 0;
           setIsOffline(false);
-          const json = (await res.json()) as { version?: number | null };
+          const json = (await res.json()) as { version?: number | null; reloadNonce?: number };
+          const activeId = settings?.frameId ?? previewFrameId;
+          if (activeId && handleRemoteReloadIfNeeded(activeId, json.reloadNonce)) {
+            return;
+          }
           if (typeof json.version === "number" && json.version !== syncVersionRef.current) {
             await fetchFullState();
           }
@@ -242,7 +294,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       cancelled = true;
       clearTimeout(timerId);
     };
-  }, [unpaired, frameState?.mode, fetchFullState]);
+  }, [unpaired, frameState?.mode, fetchFullState, previewFrameId, settings?.frameId]);
 
   // Stable Madrid calendar day string so 30s clock ticks don't rebuild deck or reset slideshow timer
   const madridDayKey = useMemo(
@@ -336,11 +388,16 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       return;
     }
     try {
-      const res = await fetch("/api/frame/welcome-open", { method: "POST" });
+      const res = await fetch(appendQueryParam("/api/frame/welcome-open", "frameId", previewFrameId), {
+        method: "POST",
+      });
       if (res.ok) {
         const json = (await res.json()) as { settings: FrameSettingsRecord };
         setSettings(json.settings);
-        void saveCachedFrameState({ settings: json.settings, memories, savedAt: new Date().toISOString() });
+        void saveCachedFrameState(
+          { settings: json.settings, memories, savedAt: new Date().toISOString() },
+          previewFrameId ?? json.settings.frameId
+        );
         return;
       }
     } catch {
@@ -360,10 +417,13 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       return nextMemories;
     });
     if (settings) {
-      void saveCachedFrameState({ settings, memories: nextMemories, savedAt: seenAt });
+      void saveCachedFrameState(
+        { settings, memories: nextMemories, savedAt: seenAt },
+        previewFrameId ?? settings.frameId
+      );
     }
     try {
-      const res = await fetch("/api/frame/seen", {
+      const res = await fetch(appendQueryParam("/api/frame/seen", "frameId", previewFrameId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memoryId }),
@@ -377,7 +437,10 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
           return syncedMemories;
         });
         if (settings) {
-          void saveCachedFrameState({ settings, memories: syncedMemories, savedAt: new Date().toISOString() });
+          void saveCachedFrameState(
+            { settings, memories: syncedMemories, savedAt: new Date().toISOString() },
+            previewFrameId ?? settings.frameId
+          );
         }
       } else {
         pendingSeenIdsRef.current.add(memoryId);
@@ -393,7 +456,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     const nextPinnedId = nextMode === "pinned" ? currentMemory.id : null;
     setSettings({ ...settings, albumMode: nextMode, pinnedMemoryId: nextPinnedId });
     try {
-      const res = await fetch("/api/frame/pin", {
+      const res = await fetch(appendQueryParam("/api/frame/pin", "frameId", previewFrameId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: nextMode, memoryId: nextPinnedId }),
@@ -418,7 +481,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const handlePhotoHeart = async (x: number, y: number) => {
     spawnHeart(x, y);
     try {
-      await fetch("/api/frame/reactions", {
+      await fetch(appendQueryParam("/api/frame/reactions", "frameId", previewFrameId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -435,7 +498,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const handleSendMissYou = async (fromMember?: string) => {
     spawnHeart(null, null);
     try {
-      await fetch("/api/frame/reactions", {
+      await fetch(appendQueryParam("/api/frame/reactions", "frameId", previewFrameId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

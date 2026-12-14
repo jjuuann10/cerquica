@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createInMemoryRepository } from "@/db/repository";
+import { createInMemoryRepository, type CerquicaRepository } from "@/db/repository";
 import { SENDER_COOKIE, signSessionToken } from "@/lib/auth";
 import type { R2Service } from "@/lib/r2";
 import { resetRuntimeForTests, setRuntimeForTests } from "@/lib/runtime";
+import { GET as getFrames, POST as postFrame } from "./frames/route";
+import { POST as postFrameReload } from "./frames/[id]/reload/route";
+import { DELETE as deleteFrame } from "./frames/[id]/route";
 import { GET as getMemories, POST as postMemory } from "./memories/route";
 import { DELETE as deleteMemory, PATCH as patchMemory } from "./memories/[id]/route";
 import { PATCH as patchSettings } from "./settings/route";
+import { GET as getStorage } from "./storage/route";
 import { POST as postUploadUrl } from "./upload-url/route";
 
 const SECRET = "z".repeat(40);
 const ORIG_ENV = { ...process.env };
 
 let senderCookieHeader = "";
+let repo: CerquicaRepository;
 let publishSyncVersion: ReturnType<typeof vi.fn>;
 let deleteKeys: ReturnType<typeof vi.fn>;
 
@@ -22,7 +27,7 @@ beforeEach(async () => {
   const token = await signSessionToken("sender", SECRET, 3600);
   senderCookieHeader = `${SENDER_COOKIE}=${token}`;
 
-  const repo = createInMemoryRepository();
+  repo = createInMemoryRepository();
   publishSyncVersion = vi.fn(async () => {});
   deleteKeys = vi.fn(async () => {});
   const r2: R2Service = {
@@ -212,5 +217,141 @@ describe("sender API routes", () => {
       { params: Promise.resolve({ id: memory.id }) }
     );
     expect(tooLongCaption.status).toBe(400);
+  });
+
+  it("manages multiple frames, sends memories to multiple frames without deleting shared R2 media early, and triggers remote reload", async () => {
+    const createFrameRes = await postFrame(
+      new Request("http://localhost/api/sender/frames", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({ name: "Pareja", recipientLabel: "Laura" }),
+      })
+    );
+    expect(createFrameRes.status).toBe(201);
+    const { frame: pareja } = (await createFrameRes.json()) as { frame: { id: string; effectivePairCode: string } };
+    expect(pareja.effectivePairCode).toMatch(/^CERQ-/);
+
+    const listRes = await getFrames(new Request("http://localhost/api/sender/frames", { headers: { cookie: senderCookieHeader } }));
+    const { frames } = (await listRes.json()) as { frames: { id: string }[] };
+    expect(frames).toHaveLength(2);
+
+    const defFrame = await repo.getDefaultFrame();
+    const multiCreateRes = await postMemory(
+      new Request("http://localhost/api/sender/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({
+          frameIds: [defFrame.id, pareja.id],
+          type: "photo",
+          caption: "Compartida",
+          mediaKey: "media/shared.webp",
+          thumbKey: "thumbs/shared.jpg",
+          mimeType: "image/webp",
+          sizeBytes: 98765,
+        }),
+      })
+    );
+    expect(multiCreateRes.status).toBe(201);
+    const multiJson = (await multiCreateRes.json()) as { memories: { id: string; frameId: string }[] };
+    expect(multiJson.memories).toHaveLength(2);
+
+    // Deleting from frame 1 must NOT delete R2 keys because frame 2 still references them
+    deleteKeys.mockClear();
+    const del1 = await deleteMemory(
+      new Request(`http://localhost/api/sender/memories/${multiJson.memories[0].id}`, {
+        method: "DELETE",
+        headers: { cookie: senderCookieHeader },
+      }),
+      { params: Promise.resolve({ id: multiJson.memories[0].id }) }
+    );
+    expect(del1.status).toBe(200);
+    expect(deleteKeys).not.toHaveBeenCalled();
+
+    // Deleting from frame 2 DOES delete R2 keys because refcount drops to 0
+    const del2 = await deleteMemory(
+      new Request(`http://localhost/api/sender/memories/${multiJson.memories[1].id}`, {
+        method: "DELETE",
+        headers: { cookie: senderCookieHeader },
+      }),
+      { params: Promise.resolve({ id: multiJson.memories[1].id }) }
+    );
+    expect(del2.status).toBe(200);
+    expect(deleteKeys).toHaveBeenCalledWith(["media/shared.webp", "thumbs/shared.jpg"]);
+
+    // Remote reload increments reloadNonce and publishes sync with reloadNonce
+    const reloadRes = await postFrameReload(
+      new Request(`http://localhost/api/sender/frames/${pareja.id}/reload`, {
+        method: "POST",
+        headers: { cookie: senderCookieHeader },
+      }),
+      { params: Promise.resolve({ id: pareja.id }) }
+    );
+    expect(reloadRes.status).toBe(200);
+    const reloadJson = (await reloadRes.json()) as { reloadNonce: number };
+    expect(reloadJson.reloadNonce).toBe(1);
+    expect(publishSyncVersion).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reloadNonce: 1 }),
+      pareja.id
+    );
+
+    // Deleting secondary frame works; deleting default frame is rejected
+    const delDefault = await deleteFrame(
+      new Request(`http://localhost/api/sender/frames/${defFrame.id}`, {
+        method: "DELETE",
+        headers: { cookie: senderCookieHeader },
+      }),
+      { params: Promise.resolve({ id: defFrame.id }) }
+    );
+    expect(delDefault.status).toBe(400);
+
+    const delPareja = await deleteFrame(
+      new Request(`http://localhost/api/sender/frames/${pareja.id}`, {
+        method: "DELETE",
+        headers: { cookie: senderCookieHeader },
+      }),
+      { params: Promise.resolve({ id: pareja.id }) }
+    );
+    expect(delPareja.status).toBe(200);
+  });
+
+  it("aggregates R2 storage usage and sorts heavy memories on GET /api/sender/storage", async () => {
+    const defFrame = await repo.getDefaultFrame();
+    await repo.createMemory({
+      frameId: defFrame.id,
+      type: "photo",
+      caption: "Foto ligera",
+      mediaKey: "media/small.webp",
+      thumbKey: "thumbs/small.jpg",
+      mimeType: "image/webp",
+      sizeBytes: 250_000,
+    });
+    await repo.createMemory({
+      frameId: defFrame.id,
+      type: "video",
+      caption: "Vídeo pesado",
+      mediaKey: "media/heavy.mp4",
+      thumbKey: "thumbs/heavy.jpg",
+      mimeType: "video/mp4",
+      sizeBytes: 45_000_000,
+      durationSec: 20,
+    });
+
+    const storageRes = await getStorage(
+      new Request(`http://localhost/api/sender/storage?frameId=${defFrame.id}`, {
+        headers: { cookie: senderCookieHeader },
+      })
+    );
+    expect(storageRes.status).toBe(200);
+    const data = (await storageRes.json()) as {
+      totalBytes: number;
+      quotaBytes: number;
+      frameBytes: number;
+      heavyMemories: Array<{ caption: string; sizeBytes: number; type: string }>;
+    };
+    expect(data.totalBytes).toBe(45_250_000);
+    expect(data.frameBytes).toBe(45_250_000);
+    expect(data.quotaBytes).toBe(10 * 1024 * 1024 * 1024);
+    expect(data.heavyMemories[0].caption).toBe("Vídeo pesado");
+    expect(data.heavyMemories[0].sizeBytes).toBe(45_000_000);
   });
 });

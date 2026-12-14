@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 const seenSchema = z.object({
@@ -8,8 +8,9 @@ const seenSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
+  const { repo } = getRuntime();
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -23,7 +24,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "memoryId requerido" }, { status: 400 });
   }
 
-  const { repo } = getRuntime();
+  const existing = await repo.getMemoryById(parsed.data.memoryId);
+  if (!existing || (existing.frameId && existing.frameId !== auth.frameId)) {
+    return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
+  }
+
   const memory = await repo.markMemorySeen(parsed.data.memoryId);
   if (!memory) {
     return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });

@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Calendar, Check, ImagePlus, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Calendar, Check, Film, ImagePlus, Plus, Sparkles, Upload, X } from "lucide-react";
 import type { MemoryRecord } from "@/db/repository";
 import { dateInputToIso, getMadridDateInput } from "@/lib/date-utils";
+import { extractPhotoExif } from "@/lib/exif";
 import type { SavedLocation } from "@/lib/globe-logic";
 import {
   preparePhotoForUpload,
@@ -13,243 +14,736 @@ import {
 } from "@/lib/media-client";
 import { SelectorUbicacion } from "./SelectorUbicacion";
 
+export interface DestinationFrameOption {
+  id: string;
+  name: string;
+}
+
 interface FormularioMediaProps {
   defaultCity: string;
   defaultLat: number | null;
   defaultLon: number | null;
   recentLocations: SavedLocation[];
+  frames?: DestinationFrameOption[];
+  activeFrameId?: string;
   onCreated: (memory: MemoryRecord) => void;
 }
+
+interface BatchMediaItem {
+  localId: string;
+  file: File;
+  kind: "photo" | "video";
+  previewUrl: string;
+  caption: string;
+  location: string;
+  locationLat: number | null;
+  locationLon: number | null;
+  memoryDate: string;
+  exifDateDetected: boolean;
+  exifLocationDetected: boolean;
+  status: "pending" | "uploading" | "done" | "error";
+  progress: number;
+  error?: string;
+}
+
+const MAX_BATCH_ITEMS = 20;
 
 export function FormularioMedia({
   defaultCity,
   defaultLat,
   defaultLon,
   recentLocations,
+  frames = [],
+  activeFrameId,
   onCreated,
 }: FormularioMediaProps) {
-  const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [kind, setKind] = useState<"photo" | "video" | null>(null);
-  const [caption, setCaption] = useState("");
-  const [location, setLocation] = useState(defaultCity === "Erasmus" ? "" : defaultCity);
-  const [locationLat, setLocationLat] = useState<number | null>(defaultLat);
-  const [locationLon, setLocationLon] = useState<number | null>(defaultLon);
-  const [memoryDate, setMemoryDate] = useState(() => getMadridDateInput());
-  const [progress, setProgress] = useState<number>(0);
+  const [items, setItems] = useState<BatchMediaItem[]>([]);
+  const [targetFrameIds, setTargetFrameIds] = useState<string[]>(() =>
+    activeFrameId ? [activeFrameId] : []
+  );
+  const [sharedCaption, setSharedCaption] = useState("");
+  const [sharedLocation, setSharedLocation] = useState("");
+  const [sharedLat, setSharedLat] = useState<number | null>(null);
+  const [sharedLon, setSharedLon] = useState<number | null>(null);
+
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const itemsRef = useRef<BatchMediaItem[]>([]);
+  itemsRef.current = items;
+
+  useEffect(() => {
+    if (!activeFrameId) return;
+    setTargetFrameIds((prev) => (prev.length === 0 ? [activeFrameId] : prev));
+  }, [activeFrameId]);
+
+  useEffect(() => {
+    return () => {
+      for (const item of itemsRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
+
+  const toggleFrameTarget = (id: string) => {
+    setTargetFrameIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter((x) => x !== id) : prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const updateItem = (localId: string, patch: Partial<BatchMediaItem>) => {
+    setItems((prev) => prev.map((it) => (it.localId === localId ? { ...it, ...patch } : it)));
+  };
+
+  const removeItem = (localId: string) => {
+    setItems((prev) => {
+      const target = prev.find((it) => it.localId === localId);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((it) => it.localId !== localId);
+    });
+  };
+
+  const clearAllItems = () => {
+    for (const it of items) URL.revokeObjectURL(it.previewUrl);
+    setItems([]);
+  };
+
+  const enrichWithExif = async (newItems: BatchMediaItem[]) => {
+    const revCache = new Map<string, { name: string; lat: number; lon: number } | null>();
+
+    for (const item of newItems) {
+      if (item.kind !== "photo") continue;
+      const exif = await extractPhotoExif(item.file);
+      if (!exif.capturedDate && exif.lat === null) continue;
+
+      let resolvedName: string | null = null;
+      if (exif.lat !== null && exif.lon !== null) {
+        const key = `${exif.lat.toFixed(2)},${exif.lon.toFixed(2)}`;
+        if (revCache.has(key)) {
+          const hit = revCache.get(key);
+          resolvedName = hit?.name ?? null;
+        } else {
+          try {
+            const res = await fetch(
+              `/api/sender/reverse-geocode?lat=${encodeURIComponent(exif.lat)}&lon=${encodeURIComponent(exif.lon)}`
+            );
+            if (res.ok) {
+              const data = (await res.json()) as { place?: { name: string; lat: number; lon: number } | null };
+              revCache.set(key, data.place ?? null);
+              resolvedName = data.place?.name ?? null;
+            } else {
+              revCache.set(key, null);
+            }
+          } catch {
+            revCache.set(key, null);
+          }
+        }
+      }
+
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.localId !== item.localId) return it;
+          return {
+            ...it,
+            ...(exif.capturedDate ? { memoryDate: exif.capturedDate, exifDateDetected: true } : {}),
+            ...(exif.lat !== null && exif.lon !== null
+              ? {
+                  locationLat: exif.lat,
+                  locationLon: exif.lon,
+                  ...(resolvedName ? { location: resolvedName, exifLocationDetected: true } : {}),
+                }
+              : {}),
+          };
+        })
+      );
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files?.[0];
-    if (!selected) return;
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (fileList.length === 0) return;
+
     setError(null);
     setSuccessMsg(null);
-    const check = validateClientMediaFile(selected);
-    if (!check.ok) {
-      setError(check.error);
+
+    const remainingSlots = Math.max(0, MAX_BATCH_ITEMS - items.length);
+    if (remainingSlots === 0) {
+      setError(`Máximo ${MAX_BATCH_ITEMS} recuerdos por envío.`);
       return;
     }
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setFile(selected);
-    setKind(check.kind);
-    setPreviewUrl(URL.createObjectURL(selected));
+
+    const errors: string[] = [];
+    const added: BatchMediaItem[] = [];
+    const today = getMadridDateInput();
+    const initialCity = defaultCity === "Erasmus" ? "" : defaultCity;
+
+    for (const selected of fileList.slice(0, remainingSlots)) {
+      const check = validateClientMediaFile(selected);
+      if (!check.ok) {
+        errors.push(`${selected.name}: ${check.error}`);
+        continue;
+      }
+      added.push({
+        localId: crypto.randomUUID(),
+        file: selected,
+        kind: check.kind,
+        previewUrl: URL.createObjectURL(selected),
+        caption: "",
+        location: initialCity,
+        locationLat: defaultLat,
+        locationLon: defaultLon,
+        memoryDate: today,
+        exifDateDetected: false,
+        exifLocationDetected: false,
+        status: "pending",
+        progress: 0,
+      });
+    }
+
+    if (fileList.length > remainingSlots) {
+      errors.push(`Solo se añadieron ${remainingSlots} archivos (límite de ${MAX_BATCH_ITEMS} por lote).`);
+    }
+    if (errors.length > 0) {
+      setError(errors[0]);
+    }
+    if (added.length > 0) {
+      setItems((prev) => [...prev, ...added]);
+      void enrichWithExif(added);
+    }
+  };
+
+  const applySharedLocationToAll = () => {
+    setItems((prev) =>
+      prev.map((it) => ({
+        ...it,
+        location: sharedLocation,
+        locationLat: sharedLat,
+        locationLon: sharedLon,
+        exifLocationDetected: false,
+      }))
+    );
+  };
+
+  const applySharedCaptionToAll = () => {
+    if (!sharedCaption.trim()) return;
+    setItems((prev) => prev.map((it) => ({ ...it, caption: sharedCaption })));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file || !kind || uploading) return;
+    const pendingItems = items.filter((it) => it.status !== "done");
+    if (pendingItems.length === 0 || uploading) return;
+
     setUploading(true);
     setError(null);
     setSuccessMsg(null);
-    setProgress(5);
 
-    try {
-      let mediaBlob: Blob;
-      let thumbBlob: Blob | null = null;
-      let mimeType: string;
-      let width: number | null = null;
-      let height: number | null = null;
-      let durationSec: number | null = null;
+    const frameIdsToUse =
+      targetFrameIds.length > 0
+        ? targetFrameIds
+        : activeFrameId
+          ? [activeFrameId]
+          : frames[0]
+            ? [frames[0].id]
+            : [];
 
-      if (kind === "photo") {
-        const prepared = await preparePhotoForUpload(file);
-        mediaBlob = prepared.blob;
-        thumbBlob = prepared.thumbBlob;
-        mimeType = prepared.mimeType;
-        width = prepared.width;
-        height = prepared.height;
-      } else {
-        const prepared = await prepareVideoForUpload(file);
-        mediaBlob = prepared.file;
-        thumbBlob = prepared.thumbBlob;
-        mimeType = file.type;
-        width = prepared.width;
-        height = prepared.height;
-        durationSec = prepared.durationSec;
-      }
+    let successCount = 0;
+    const failedIds = new Set<string>();
 
-      setProgress(15);
+    for (const item of pendingItems) {
+      updateItem(item.localId, { status: "uploading", progress: 5, error: undefined });
+      try {
+        let mediaBlob: Blob;
+        let thumbBlob: Blob | null = null;
+        let mimeType: string;
+        let width: number | null = null;
+        let height: number | null = null;
+        let durationSec: number | null = null;
 
-      const signRes = await fetch("/api/sender/upload-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind,
+        if (item.kind === "photo") {
+          const prepared = await preparePhotoForUpload(item.file);
+          mediaBlob = prepared.blob;
+          thumbBlob = prepared.thumbBlob;
+          mimeType = prepared.mimeType;
+          width = prepared.width;
+          height = prepared.height;
+        } else {
+          const prepared = await prepareVideoForUpload(item.file);
+          mediaBlob = prepared.file;
+          thumbBlob = prepared.thumbBlob;
+          mimeType = item.file.type;
+          width = prepared.width;
+          height = prepared.height;
+          durationSec = prepared.durationSec;
+        }
+
+        updateItem(item.localId, { progress: 15 });
+
+        const signRes = await fetch("/api/sender/upload-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: item.kind,
+            mimeType,
+            sizeBytes: mediaBlob.size,
+            includeThumb: Boolean(thumbBlob),
+          }),
+        });
+        if (!signRes.ok) {
+          const errData = (await signRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errData.error ?? "No se pudo preparar la subida");
+        }
+        const signed = (await signRes.json()) as {
+          uploadUrl: string;
+          key: string;
+          cacheControl?: string;
+          thumbUploadUrl?: string;
+          thumbKey?: string;
+        };
+
+        await uploadBlobWithProgress(
+          signed.uploadUrl,
+          mediaBlob,
           mimeType,
-          sizeBytes: mediaBlob.size,
-          includeThumb: Boolean(thumbBlob),
-        }),
-      });
-      if (!signRes.ok) {
-        const errData = (await signRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errData.error ?? "No se pudo preparar la subida");
-      }
-      const signed = (await signRes.json()) as {
-        uploadUrl: string;
-        key: string;
-        cacheControl?: string;
-        thumbUploadUrl?: string;
-        thumbKey?: string;
-      };
+          (pct) => {
+            updateItem(item.localId, { progress: 15 + Math.round(pct * 0.7) });
+          },
+          signed.cacheControl
+        );
 
-      await uploadBlobWithProgress(
-        signed.uploadUrl,
-        mediaBlob,
-        mimeType,
-        (pct) => {
-          setProgress(15 + Math.round(pct * 0.7));
-        },
-        signed.cacheControl
+        if (thumbBlob && signed.thumbUploadUrl) {
+          await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {}, signed.cacheControl);
+        }
+
+        updateItem(item.localId, { progress: 92 });
+
+        const createdAtIso = dateInputToIso(item.memoryDate);
+        const createRes = await fetch("/api/sender/memories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(frameIdsToUse.length > 0 ? { frameIds: frameIdsToUse } : {}),
+            type: item.kind,
+            caption: item.caption.trim() || null,
+            location: item.location.trim() || null,
+            locationLat: item.locationLat,
+            locationLon: item.locationLon,
+            mediaKey: signed.key,
+            thumbKey: signed.thumbKey ?? null,
+            mimeType,
+            width,
+            height,
+            durationSec,
+            sizeBytes: mediaBlob.size,
+            ...(createdAtIso ? { createdAt: createdAtIso } : {}),
+          }),
+        });
+        if (!createRes.ok) {
+          const errData = (await createRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errData.error ?? "No se pudo guardar el recuerdo");
+        }
+
+        const payload = (await createRes.json()) as {
+          memory: MemoryRecord;
+          memories?: MemoryRecord[];
+        };
+        const createdList = payload.memories ?? [payload.memory];
+        const forActive = activeFrameId
+          ? createdList.find((m) => (m.frameId ?? activeFrameId) === activeFrameId)
+          : createdList[0];
+        if (forActive) {
+          onCreated(forActive);
+        }
+
+        updateItem(item.localId, { status: "done", progress: 100 });
+        successCount += 1;
+      } catch (err) {
+        failedIds.add(item.localId);
+        updateItem(item.localId, {
+          status: "error",
+          progress: 0,
+          error: err instanceof Error ? err.message : "Error enviando el recuerdo",
+        });
+      }
+    }
+
+    setUploading(false);
+
+    if (failedIds.size === 0) {
+      for (const it of itemsRef.current) {
+        URL.revokeObjectURL(it.previewUrl);
+      }
+      setItems([]);
+      setSharedCaption("");
+      setSuccessMsg(
+        successCount === 1
+          ? "¡Enviado! En segundos aparecerá como regalo en el marco."
+          : `¡${successCount} recuerdos enviados! En segundos aparecerán como regalos en el marco.`
       );
-
-      if (thumbBlob && signed.thumbUploadUrl) {
-        await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {}, signed.cacheControl);
-      }
-
-      setProgress(92);
-
-      const createdAtIso = dateInputToIso(memoryDate);
-      const createRes = await fetch("/api/sender/memories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: kind,
-          caption: caption.trim() || null,
-          location: location.trim() || null,
-          locationLat,
-          locationLon,
-          mediaKey: signed.key,
-          thumbKey: signed.thumbKey ?? null,
-          mimeType,
-          width,
-          height,
-          durationSec,
-          ...(createdAtIso ? { createdAt: createdAtIso } : {}),
-        }),
+    } else {
+      setItems((prev) => {
+        for (const it of prev) {
+          if (it.status === "done") URL.revokeObjectURL(it.previewUrl);
+        }
+        return prev.filter((it) => it.status !== "done");
       });
-      if (!createRes.ok) {
-        const errData = (await createRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errData.error ?? "No se pudo guardar el recuerdo");
-      }
-
-      const { memory } = (await createRes.json()) as { memory: MemoryRecord };
-      onCreated(memory);
-      setProgress(100);
-      setSuccessMsg("¡Enviado! En segundos aparecerá como regalo en el marco.");
-      setFile(null);
-      setKind(null);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      setPreviewUrl(null);
-      setCaption("");
-      setMemoryDate(getMadridDateInput());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Error enviando el recuerdo");
-    } finally {
-      setUploading(false);
+      setError(`Se enviaron ${successCount} recuerdos, pero ${failedIds.size} fallaron. Puedes reintentarlos.`);
     }
   };
 
+  const singleItem = items.length === 1 ? items[0] : null;
+  const totalProgress =
+    items.length > 0 ? Math.round(items.reduce((acc, it) => acc + it.progress, 0) / items.length) : 0;
+
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
-      <label className="flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-3xl border-2 border-dashed border-paper/20 bg-[#1F1A19] p-6 text-center transition hover:border-accent/60">
-        {previewUrl ? (
-          kind === "video" ? (
-            <video src={previewUrl} controls playsInline className="max-h-72 w-full rounded-2xl object-contain" />
-          ) : (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={previewUrl} alt="Vista previa" className="max-h-72 w-full rounded-2xl object-contain" />
-          )
-        ) : (
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/mp4,video/webm,video/quicktime"
+        onChange={handleFileChange}
+        className="hidden"
+      />
+
+      {frames.length > 1 && (
+        <div className="rounded-2xl border border-paper/10 bg-[#1F1A19] p-3.5">
+          <p className="mb-2 text-xs font-medium text-paper/70">Enviar a estos marcos</p>
+          <div className="flex flex-wrap gap-2">
+            {frames.map((frame) => {
+              const selected = targetFrameIds.includes(frame.id);
+              return (
+                <button
+                  key={frame.id}
+                  type="button"
+                  onClick={() => toggleFrameTarget(frame.id)}
+                  aria-pressed={selected}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                    selected
+                      ? "bg-accent text-paper shadow"
+                      : "border border-paper/15 bg-canvas text-paper/75 hover:bg-paper/10"
+                  }`}
+                >
+                  {selected && <Check className="h-3.5 w-3.5" />}
+                  {frame.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {items.length === 0 && (
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-3xl border-2 border-dashed border-paper/20 bg-[#1F1A19] p-6 text-center transition hover:border-accent/60"
+        >
           <div className="py-8">
             <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-accent/15 text-accent">
               <ImagePlus className="h-7 w-7" />
             </div>
-            <p className="text-base font-medium text-paper">Toca para elegir foto o vídeo</p>
-            <p className="mt-1 text-xs text-paper/55">Fotos optimizadas automáticamente · Vídeos hasta 100 MB</p>
+            <p className="text-base font-medium text-paper">Toca para elegir fotos o vídeos</p>
+            <p className="mt-1 text-xs text-paper/55">
+              Puedes seleccionar varias fotos a la vez · Fecha y lugar automáticos por EXIF
+            </p>
           </div>
-        )}
-        <input
-          type="file"
-          accept="image/*,video/mp4,video/webm,video/quicktime"
-          onChange={handleFileChange}
-          className="hidden"
-        />
-      </label>
+        </button>
+      )}
 
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-paper/80">
-          Pie de foto corto (aparece en la esquina inferior derecha)
-        </label>
-        <input
-          type="text"
-          maxLength={280}
-          value={caption}
-          onChange={(e) => setCaption(e.target.value)}
-          placeholder="Ej. Paseando por el centro con nieve"
-          className="w-full rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
-        />
-      </div>
+      {singleItem && (
+        <>
+          <div className="relative overflow-hidden rounded-3xl border border-paper/15 bg-[#1F1A19] p-3">
+            {singleItem.kind === "video" ? (
+              <video src={singleItem.previewUrl} controls playsInline className="max-h-72 w-full rounded-2xl object-contain" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={singleItem.previewUrl} alt="Vista previa" className="max-h-72 w-full rounded-2xl object-contain" />
+            )}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(singleItem.exifDateDetected || singleItem.exifLocationDetected) && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-gold/15 px-2.5 py-1 text-[11px] font-medium text-gold">
+                    <Sparkles className="h-3 w-3" />
+                    EXIF detectado
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper/90 hover:bg-paper/20 disabled:opacity-45"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Añadir más fotos
+                </button>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => removeItem(singleItem.localId)}
+                  aria-label="Quitar archivo"
+                  className="inline-flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 disabled:opacity-45"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Quitar
+                </button>
+              </div>
+            </div>
+          </div>
 
-      <SelectorUbicacion
-        value={location}
-        lat={locationLat}
-        lon={locationLon}
-        recentLocations={recentLocations}
-        onChange={(next) => {
-          setLocation(next.name);
-          setLocationLat(next.lat);
-          setLocationLon(next.lon);
-        }}
-      />
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-paper/80">
+              Pie de foto corto (aparece en la esquina inferior derecha)
+            </label>
+            <input
+              type="text"
+              maxLength={280}
+              value={singleItem.caption}
+              onChange={(e) => updateItem(singleItem.localId, { caption: e.target.value })}
+              placeholder="Ej. Paseando por el centro con nieve"
+              className="w-full rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
+            />
+          </div>
 
-      <div>
-        <label className="mb-1.5 flex items-center justify-between text-sm font-medium text-paper/80">
-          <span className="inline-flex items-center gap-1.5">
-            <Calendar className="h-4 w-4 text-accent" />
-            Fecha del recuerdo
-          </span>
-          <span className="text-xs font-normal text-paper/50">Hoy por defecto</span>
-        </label>
-        <input
-          type="date"
-          aria-label="Fecha del recuerdo"
-          value={memoryDate}
-          onChange={(e) => setMemoryDate(e.target.value)}
-          className="block w-full min-w-0 max-w-full appearance-none rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
-        />
-      </div>
+          <SelectorUbicacion
+            value={singleItem.location}
+            lat={singleItem.locationLat}
+            lon={singleItem.locationLon}
+            recentLocations={recentLocations}
+            onChange={(next) =>
+              updateItem(singleItem.localId, {
+                location: next.name,
+                locationLat: next.lat,
+                locationLon: next.lon,
+                exifLocationDetected: false,
+              })
+            }
+          />
 
-      {uploading && (
+          <div>
+            <label className="mb-1.5 flex items-center justify-between text-sm font-medium text-paper/80">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="h-4 w-4 text-accent" />
+                Fecha del recuerdo
+              </span>
+              <span className="text-xs font-normal text-paper/50">
+                {singleItem.exifDateDetected ? "Leída de la foto (EXIF)" : "Hoy por defecto"}
+              </span>
+            </label>
+            <input
+              type="date"
+              aria-label="Fecha del recuerdo"
+              value={singleItem.memoryDate}
+              onChange={(e) =>
+                updateItem(singleItem.localId, { memoryDate: e.target.value, exifDateDetected: false })
+              }
+              className="block w-full min-w-0 max-w-full appearance-none rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
+            />
+          </div>
+        </>
+      )}
+
+      {items.length >= 2 && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-serif text-lg italic text-paper">
+              Lote de {items.length} recuerdos
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={uploading || items.length >= MAX_BATCH_ITEMS}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-full bg-paper/10 px-3.5 py-1.5 text-xs font-medium text-paper hover:bg-paper/20 disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Añadir más
+              </button>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={clearAllItems}
+                className="rounded-full bg-paper/10 px-3 py-1.5 text-xs text-paper/70 hover:bg-paper/20 disabled:opacity-45"
+              >
+                Limpiar
+              </button>
+            </div>
+          </div>
+
+          {/* Quick apply-to-all controls */}
+          <div className="space-y-3 rounded-2xl border border-paper/12 bg-[#1F1A19] p-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-gold">
+              Aplicar a todas (opcional)
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                maxLength={280}
+                value={sharedCaption}
+                onChange={(e) => setSharedCaption(e.target.value)}
+                placeholder="Texto común para todas..."
+                className="min-w-0 flex-1 rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                onClick={applySharedCaptionToAll}
+                disabled={!sharedCaption.trim() || uploading}
+                className="shrink-0 rounded-xl bg-paper/10 px-3 py-2 text-xs font-medium text-paper hover:bg-paper/20 disabled:opacity-45"
+              >
+                Aplicar texto
+              </button>
+            </div>
+            <div className="space-y-2">
+              <SelectorUbicacion
+                label="Ubicación común"
+                value={sharedLocation}
+                lat={sharedLat}
+                lon={sharedLon}
+                recentLocations={recentLocations}
+                onChange={(next) => {
+                  setSharedLocation(next.name);
+                  setSharedLat(next.lat);
+                  setSharedLon(next.lon);
+                }}
+              />
+              <button
+                type="button"
+                onClick={applySharedLocationToAll}
+                disabled={uploading}
+                className="w-full rounded-xl bg-paper/10 py-2 text-xs font-medium text-paper/90 hover:bg-paper/20 disabled:opacity-45"
+              >
+                Aplicar ubicación a las {items.length} fotos
+              </button>
+            </div>
+          </div>
+
+          {/* Editable per-item list */}
+          <div className="space-y-3">
+            {items.map((item, idx) => (
+              <div
+                key={item.localId}
+                className="space-y-3 rounded-2xl border border-paper/12 bg-[#1F1A19] p-3.5"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-canvas">
+                    {item.kind === "video" ? (
+                      <div className="flex h-full w-full items-center justify-center text-accent">
+                        <Film className="h-6 w-6" />
+                      </div>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-medium text-paper/80">
+                        {idx + 1}. {item.file.name}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => removeItem(item.localId)}
+                        aria-label={`Quitar ${item.file.name}`}
+                        className="rounded-full p-1 text-paper/50 hover:bg-paper/10 hover:text-paper disabled:opacity-40"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {(item.exifDateDetected || item.exifLocationDetected) && (
+                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-gold/15 px-2 py-0.5 text-[10px] font-medium text-gold">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        {[item.exifDateDetected ? "Fecha EXIF" : null, item.exifLocationDetected ? "Lugar EXIF" : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  maxLength={280}
+                  value={item.caption}
+                  disabled={uploading}
+                  onChange={(e) => updateItem(item.localId, { caption: e.target.value })}
+                  placeholder="Pie de foto..."
+                  className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper outline-none focus:border-accent"
+                />
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <SelectorUbicacion
+                    label="Lugar"
+                    value={item.location}
+                    lat={item.locationLat}
+                    lon={item.locationLon}
+                    recentLocations={recentLocations}
+                    onChange={(next) =>
+                      updateItem(item.localId, {
+                        location: next.name,
+                        locationLat: next.lat,
+                        locationLon: next.lon,
+                        exifLocationDetected: false,
+                      })
+                    }
+                  />
+                  <div>
+                    <label className="mb-1 block text-xs text-paper/70">Fecha</label>
+                    <input
+                      type="date"
+                      aria-label={`Fecha de ${item.file.name}`}
+                      value={item.memoryDate}
+                      disabled={uploading}
+                      onChange={(e) =>
+                        updateItem(item.localId, { memoryDate: e.target.value, exifDateDetected: false })
+                      }
+                      className="block w-full min-w-0 max-w-full appearance-none rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                {item.status === "uploading" && (
+                  <div className="space-y-1">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-paper/10">
+                      <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${item.progress}%` }} />
+                    </div>
+                    <p className="text-right text-[11px] text-paper/65">Subiendo… {item.progress}%</p>
+                  </div>
+                )}
+                {item.status === "done" && (
+                  <p className="inline-flex items-center gap-1 text-xs text-emerald-300">
+                    <Check className="h-3.5 w-3.5" /> Enviado
+                  </p>
+                )}
+                {item.status === "error" && item.error && (
+                  <p className="text-xs text-accent">{item.error}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {uploading && singleItem && (
         <div className="space-y-1.5">
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-paper/10">
             <div
               className="h-full rounded-full bg-accent transition-all duration-200"
-              style={{ width: `${progress}%` }}
+              style={{ width: `${totalProgress}%` }}
             />
           </div>
-          <p className="text-right text-xs text-paper/65">Subiendo… {progress}%</p>
+          <p className="text-right text-xs text-paper/65">Subiendo… {totalProgress}%</p>
         </div>
       )}
 
@@ -263,11 +757,15 @@ export function FormularioMedia({
 
       <button
         type="submit"
-        disabled={!file || uploading}
+        disabled={items.length === 0 || uploading}
         className="inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-full bg-accent text-base font-semibold text-paper shadow-lg transition hover:bg-accent-dark disabled:opacity-45"
       >
         <Upload className="h-5 w-5" />
-        {uploading ? "Enviando al marco…" : "Enviar al marco"}
+        {uploading
+          ? `Enviando al marco (${totalProgress}%)…`
+          : items.length > 1
+            ? `Enviar ${items.length} recuerdos al marco`
+            : "Enviar al marco"}
       </button>
     </form>
   );

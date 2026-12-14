@@ -14,9 +14,11 @@ export interface GeocodeResult {
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const weatherCache = new Map<string, { data: WeatherInfo; expiresAt: number }>();
+const reverseGeoCache = new Map<string, { data: GeocodeResult | null; expiresAt: number }>();
 
 export function clearWeatherCache(): void {
   weatherCache.clear();
+  reverseGeoCache.clear();
 }
 
 function mapWmoCode(code: number, isDay: boolean): { icon: WeatherInfo["icon"]; description: string } {
@@ -93,5 +95,66 @@ export async function geocodeCity(query: string, fetcher: typeof fetch = fetch):
       });
   } catch {
     return [];
+  }
+}
+
+export async function reverseGeocodeCoords(
+  lat: number,
+  lon: number,
+  fetcher: typeof fetch = fetch
+): Promise<GeocodeResult | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const cached = reverseGeoCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      lat
+    )}&lon=${encodeURIComponent(lon)}&zoom=10&accept-language=es`;
+    const res = await fetcher(url, {
+      headers: { "User-Agent": "Cerquica/1.0" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      name?: string;
+      address?: {
+        city?: string;
+        town?: string;
+        village?: string;
+        municipality?: string;
+        county?: string;
+        state?: string;
+        country?: string;
+      };
+    };
+    const addr = json.address;
+    const name =
+      addr?.city ??
+      addr?.town ??
+      addr?.village ??
+      addr?.municipality ??
+      addr?.county ??
+      addr?.state ??
+      json.name ??
+      null;
+    if (!name || !name.trim()) {
+      reverseGeoCache.set(key, { data: null, expiresAt: Date.now() + CACHE_TTL_MS });
+      return null;
+    }
+    const labelParts = [name.trim(), addr?.country].filter((p): p is string => Boolean(p && p.trim()));
+    const result: GeocodeResult = {
+      name: name.trim(),
+      label: labelParts.join(", "),
+      lat,
+      lon,
+    };
+    reverseGeoCache.set(key, { data: result, expiresAt: Date.now() + CACHE_TTL_MS });
+    return result;
+  } catch {
+    return null;
   }
 }

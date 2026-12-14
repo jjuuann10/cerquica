@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 export async function POST(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
-
   const { repo } = getRuntime();
-  const settings = await repo.markWelcomeOpened();
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const settings = await repo.markWelcomeOpened(auth.frameId);
   return NextResponse.json({ settings });
 }

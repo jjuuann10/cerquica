@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearWeatherCache, geocodeCity, getWeatherForCoords } from "./weather";
+import { clearWeatherCache, geocodeCity, getWeatherForCoords, reverseGeocodeCoords } from "./weather";
 
 beforeEach(() => {
   clearWeatherCache();
@@ -43,5 +43,26 @@ describe("Open-Meteo weather & geocoding", () => {
     expect(list).toEqual([
       { name: "Cracovia", label: "Cracovia, Pequeña Polonia, Polonia", lat: 50.0647, lon: 19.945 },
     ]);
+  });
+
+  it("reverse geocodes coordinates to city name and caches by ~1km grid", async () => {
+    const revFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          address: { city: "Cracovia", country: "Polonia" },
+        }),
+        { status: 200 }
+      )
+    );
+    const r1 = await reverseGeocodeCoords(50.064, 19.941, revFetch as unknown as typeof fetch);
+    const r2 = await reverseGeocodeCoords(50.063, 19.942, revFetch as unknown as typeof fetch);
+    expect(r1).toEqual({
+      name: "Cracovia",
+      label: "Cracovia, Polonia",
+      lat: 50.064,
+      lon: 19.941,
+    });
+    expect(r2).toEqual(r1);
+    expect(revFetch).toHaveBeenCalledTimes(1);
   });
 });

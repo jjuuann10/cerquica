@@ -9,7 +9,8 @@ import { FormularioMedia } from "./components/FormularioMedia";
 import { FormularioNota } from "./components/FormularioNota";
 import { HistorialRecuerdos } from "./components/HistorialRecuerdos";
 import { OnboardingCuestionario } from "./components/OnboardingCuestionario";
-import { PanelMarco } from "./components/PanelMarco";
+import { PanelAlmacenamiento } from "./components/PanelAlmacenamiento";
+import { PanelMarco, type SenderFrameSummary } from "./components/PanelMarco";
 
 interface EnviarClientProps {
   r2PublicUrl: string;
@@ -20,40 +21,98 @@ type Tab = "upload" | "note" | "frame";
 
 export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps) {
   const [tab, setTab] = useState<Tab>("upload");
+  const [frames, setFrames] = useState<SenderFrameSummary[]>([]);
+  const [activeFrameId, setActiveFrameId] = useState<string | null>(null);
   const [settings, setSettings] = useState<FrameSettingsRecord | null>(null);
   const [pairCode, setPairCode] = useState("");
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
   const [reactions, setReactions] = useState<ReactionRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [sRes, mRes, rRes] = await Promise.all([
-        fetch("/api/sender/settings"),
-        fetch("/api/sender/memories"),
-        fetch("/api/sender/reactions"),
-      ]);
-      if (sRes.ok) {
-        const sJson = (await sRes.json()) as { settings: FrameSettingsRecord; pairCode?: string };
-        setSettings(sJson.settings);
-        setPairCode(sJson.pairCode ?? "");
+  const loadFrameData = useCallback(async (targetFrameId?: string | null) => {
+    const query = targetFrameId ? `?frameId=${encodeURIComponent(targetFrameId)}` : "";
+    const [sRes, mRes, rRes] = await Promise.all([
+      fetch(`/api/sender/settings${query}`),
+      fetch(`/api/sender/memories${query}`),
+      fetch(`/api/sender/reactions${query}`),
+    ]);
+
+    let loadedSettings: FrameSettingsRecord | null = null;
+    if (sRes.ok) {
+      const sJson = (await sRes.json()) as { settings: FrameSettingsRecord; pairCode?: string };
+      loadedSettings = sJson.settings;
+      setSettings(sJson.settings);
+      setPairCode(sJson.pairCode ?? "");
+      if (!targetFrameId) {
+        setActiveFrameId(sJson.settings.frameId);
       }
-      if (mRes.ok) {
-        const mJson = (await mRes.json()) as { memories: MemoryRecord[] };
-        setMemories(mJson.memories);
-      }
-      if (rRes.ok) {
-        const rJson = (await rRes.json()) as { reactions: ReactionRecord[] };
-        setReactions(rJson.reactions);
-      }
-    } finally {
-      setLoading(false);
     }
+    if (mRes.ok) {
+      const mJson = (await mRes.json()) as { memories: MemoryRecord[] };
+      setMemories(mJson.memories);
+    }
+    if (rRes.ok) {
+      const rJson = (await rRes.json()) as { reactions: ReactionRecord[] };
+      setReactions(rJson.reactions);
+    }
+    return loadedSettings;
+  }, []);
+
+  const loadFramesList = useCallback(async (fallbackSettings: FrameSettingsRecord | null, fallbackPairCode: string) => {
+    try {
+      const res = await fetch("/api/sender/frames");
+      if (res.ok) {
+        const json = (await res.json()) as { frames?: SenderFrameSummary[] };
+        if (Array.isArray(json.frames) && json.frames.length > 0) {
+          setFrames(json.frames);
+          return json.frames;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    if (fallbackSettings) {
+      const fallback: SenderFrameSummary[] = [
+        {
+          id: fallbackSettings.frameId,
+          name: fallbackSettings.recipientLabel || "Casa",
+          pairCode: fallbackPairCode || "default",
+          effectivePairCode: fallbackPairCode,
+          isDefault: true,
+          recipientLabel: fallbackSettings.recipientLabel,
+          lastSeenFrameAt: fallbackSettings.lastSeenFrameAt,
+          albumMode: fallbackSettings.albumMode,
+          pinnedMemoryId: fallbackSettings.pinnedMemoryId,
+        },
+      ];
+      setFrames(fallback);
+      return fallback;
+    }
+    return [];
   }, []);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    let active = true;
+    (async () => {
+      try {
+        const loadedSettings = await loadFrameData(null);
+        if (active) {
+          await loadFramesList(loadedSettings, "");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadFrameData, loadFramesList]);
+
+  const handleSelectFrame = async (frameId: string) => {
+    if (frameId === activeFrameId) return;
+    setActiveFrameId(frameId);
+    await loadFrameData(frameId);
+  };
 
   // Keep Service Worker fresh on the sender PWA so push notifications always use latest sw.js
   useEffect(() => {
@@ -65,7 +124,8 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
   const recentLocations = useMemo(() => getRecentLocations(memories, 6), [memories]);
 
   const handlePinMemory = async (memoryId: string | null) => {
-    const res = await fetch("/api/sender/settings", {
+    const query = activeFrameId ? `?frameId=${encodeURIComponent(activeFrameId)}` : "";
+    const res = await fetch(`/api/sender/settings${query}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -76,6 +136,47 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     if (res.ok) {
       const json = (await res.json()) as { settings: FrameSettingsRecord };
       setSettings(json.settings);
+    }
+  };
+
+  const handleCreateFrame = async (name: string) => {
+    const res = await fetch("/api/sender/frames", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(err.error ?? "No se pudo crear el marco");
+    }
+    const { frame } = (await res.json()) as { frame: SenderFrameSummary };
+    setFrames((prev) => [...prev, frame]);
+    setActiveFrameId(frame.id);
+    await loadFrameData(frame.id);
+  };
+
+  const handleRenameFrame = async (frameId: string, name: string) => {
+    const res = await fetch(`/api/sender/frames/${encodeURIComponent(frameId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (res.ok) {
+      setFrames((prev) => prev.map((f) => (f.id === frameId ? { ...f, name } : f)));
+    }
+  };
+
+  const handleDeleteFrame = async (frameId: string) => {
+    const res = await fetch(`/api/sender/frames/${encodeURIComponent(frameId)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      const nextFrames = frames.filter((f) => f.id !== frameId);
+      setFrames(nextFrames);
+      if (activeFrameId === frameId && nextFrames[0]) {
+        setActiveFrameId(nextFrames[0].id);
+        await loadFrameData(nextFrames[0].id);
+      }
     }
   };
 
@@ -106,6 +207,13 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
 
   const latestMissYou = reactions.find((r) => r.kind === "miss_you") ?? null;
   const frameActive = Boolean(settings.lastSeenFrameAt);
+  const currentFrameId = activeFrameId ?? settings.frameId;
+  const activeFrameObj = frames.find((f) => f.id === currentFrameId) ?? null;
+  const activeFrameName = activeFrameObj?.name ?? settings.recipientLabel;
+  const pinnedMemory =
+    settings.albumMode === "pinned" && settings.pinnedMemoryId
+      ? memories.find((m) => m.id === settings.pinnedMemoryId) ?? null
+      : null;
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col overflow-x-clip bg-canvas pb-28 text-paper">
@@ -130,7 +238,7 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <a
-            href="/marco"
+            href={`/marco?frameId=${encodeURIComponent(currentFrameId)}`}
             className="rounded-full border border-paper/10 bg-paper/10 px-3.5 py-1.5 text-xs font-medium text-paper/90 transition hover:bg-paper/20"
           >
             Ver marco
@@ -145,6 +253,29 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
           </button>
         </div>
       </header>
+
+      {/* Multi-frame switcher (visible when there are 2+ frames) */}
+      {frames.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto border-b border-paper/10 px-5 py-2.5">
+          {frames.map((frame) => {
+            const isCurrent = frame.id === currentFrameId;
+            return (
+              <button
+                key={frame.id}
+                type="button"
+                onClick={() => void handleSelectFrame(frame.id)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                  isCurrent
+                    ? "bg-gold text-ink shadow"
+                    : "border border-paper/15 bg-[#1F1A19] text-paper/75 hover:bg-paper/10"
+                }`}
+              >
+                {frame.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Compact affectionate reaction banner from home (Stitch layout) */}
       {latestMissYou && (
@@ -176,6 +307,8 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
             defaultLat={settings.erasmusLat}
             defaultLon={settings.erasmusLon}
             recentLocations={recentLocations}
+            frames={frames}
+            activeFrameId={currentFrameId}
             onCreated={(memory) => setMemories((prev) => [memory, ...prev])}
           />
         )}
@@ -184,6 +317,8 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
           <FormularioNota
             settings={settings}
             recentLocations={recentLocations}
+            frames={frames}
+            activeFrameId={currentFrameId}
             onCreated={(memory) => setMemories((prev) => [memory, ...prev])}
           />
         )}
@@ -195,7 +330,23 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
               reactions={reactions}
               pairCode={pairCode}
               vapidPublicKey={vapidPublicKey}
+              frames={frames}
+              pinnedMemory={pinnedMemory}
+              r2PublicUrl={r2PublicUrl}
               onSettingsUpdated={setSettings}
+              onUnpinMemory={() => handlePinMemory(null)}
+              onSelectFrame={(id) => void handleSelectFrame(id)}
+              onCreateFrame={handleCreateFrame}
+              onRenameFrame={handleRenameFrame}
+              onDeleteFrame={handleDeleteFrame}
+            />
+            <PanelAlmacenamiento
+              activeFrameId={currentFrameId}
+              activeFrameName={activeFrameName}
+              memories={memories}
+              frames={frames}
+              r2PublicUrl={r2PublicUrl}
+              onDeleted={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
             />
             <section className="space-y-3">
               <h3 className="font-serif text-xl italic text-paper">Recuerdos enviados ({memories.length})</h3>

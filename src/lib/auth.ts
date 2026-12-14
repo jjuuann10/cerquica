@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { CerquicaRepository } from "@/db/repository";
 import { getServerEnv } from "./env";
 
 export const SENDER_COOKIE = "cerquica_sender";
@@ -8,6 +9,7 @@ export const FRAME_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 export type SessionRole = "sender" | "frame";
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const encoder = new TextEncoder();
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -54,9 +56,14 @@ export async function signSessionToken(
   role: SessionRole,
   secret: string,
   ttlSeconds: number,
-  nowSec: number = Math.floor(Date.now() / 1000)
+  nowSec: number = Math.floor(Date.now() / 1000),
+  frameId?: string
 ): Promise<string> {
-  const payload = JSON.stringify({ role, exp: nowSec + ttlSeconds });
+  const payload = JSON.stringify({
+    role,
+    exp: nowSec + ttlSeconds,
+    ...(frameId ? { frameId } : {}),
+  });
   const encodedPayload = toBase64Url(encoder.encode(payload));
   const key = await importHmacKey(secret);
   const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(encodedPayload));
@@ -68,7 +75,7 @@ export async function verifySessionToken(
   expectedRoles: SessionRole[],
   secret: string,
   nowSec: number = Math.floor(Date.now() / 1000)
-): Promise<{ role: SessionRole } | null> {
+): Promise<{ role: SessionRole; frameId?: string } | null> {
   if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
@@ -83,7 +90,11 @@ export async function verifySessionToken(
   const payloadBytes = fromBase64Url(encodedPayload);
   if (!payloadBytes) return null;
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(payloadBytes)) as { role?: unknown; exp?: unknown };
+    const parsed = JSON.parse(new TextDecoder().decode(payloadBytes)) as {
+      role?: unknown;
+      exp?: unknown;
+      frameId?: unknown;
+    };
     if (
       (parsed.role !== "sender" && parsed.role !== "frame") ||
       typeof parsed.exp !== "number" ||
@@ -92,7 +103,9 @@ export async function verifySessionToken(
       return null;
     }
     if (!expectedRoles.includes(parsed.role)) return null;
-    return { role: parsed.role };
+    const frameId =
+      typeof parsed.frameId === "string" && UUID_REGEX.test(parsed.frameId) ? parsed.frameId : undefined;
+    return { role: parsed.role, ...(frameId ? { frameId } : {}) };
   } catch {
     return null;
   }
@@ -153,4 +166,56 @@ export async function requireFrameOrSender(request: Request): Promise<NextRespon
   const senderSession = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);
   if (senderSession) return null;
   return NextResponse.json({ error: "Marco sin vincular" }, { status: 401 });
+}
+
+export async function resolveFrameAuth(
+  request: Request,
+  repo: CerquicaRepository
+): Promise<{ role: SessionRole; frameId: string } | NextResponse> {
+  const secret = getSessionSecret();
+  const cookies = parseCookies(request.headers.get("cookie"));
+
+  const frameSession = await verifySessionToken(cookies[FRAME_COOKIE], ["frame"], secret);
+  if (frameSession) {
+    const frameId = frameSession.frameId ?? (await repo.getDefaultFrame()).id;
+    return { role: "frame", frameId };
+  }
+
+  const senderSession = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);
+  if (senderSession) {
+    const requestedFrameId = new URL(request.url).searchParams.get("frameId")?.trim() || null;
+    if (requestedFrameId) {
+      if (!UUID_REGEX.test(requestedFrameId)) {
+        return NextResponse.json({ error: "Identificador de marco inválido" }, { status: 400 });
+      }
+      const frame = await repo.getFrameById(requestedFrameId);
+      if (!frame) {
+        return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
+      }
+      return { role: "sender", frameId: frame.id };
+    }
+    const def = await repo.getDefaultFrame();
+    return { role: "sender", frameId: def.id };
+  }
+
+  return NextResponse.json({ error: "Marco sin vincular" }, { status: 401 });
+}
+
+export async function resolveSenderFrameId(
+  request: Request,
+  repo: CerquicaRepository
+): Promise<string | NextResponse> {
+  const requestedFrameId = new URL(request.url).searchParams.get("frameId")?.trim() || null;
+  if (!requestedFrameId) {
+    const def = await repo.getDefaultFrame();
+    return def.id;
+  }
+  if (!UUID_REGEX.test(requestedFrameId)) {
+    return NextResponse.json({ error: "Identificador de marco inválido" }, { status: 400 });
+  }
+  const frame = await repo.getFrameById(requestedFrameId);
+  if (!frame) {
+    return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
+  }
+  return frame.id;
 }

@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 export async function GET(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
+  const { repo, r2 } = getRuntime();
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
-  const { r2 } = getRuntime();
-  const sync = await r2.readSyncVersion();
+  const sync = await r2.readSyncVersion(auth.frameId);
   return NextResponse.json(sync ?? { version: null, latestMemoryId: null, updatedAt: null }, {
     headers: { "Cache-Control": "private, no-store" },
   });

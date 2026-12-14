@@ -1,16 +1,50 @@
 "use client";
 
-import { useState } from "react";
-import { Bell, Check, Copy, Heart, Plus, RotateCcw, Wifi, X } from "lucide-react";
-import type { FrameSettingsRecord, ReactionRecord } from "@/db/repository";
+import { useEffect, useState } from "react";
+import {
+  Bell,
+  Check,
+  Copy,
+  Frame as FrameIcon,
+  Heart,
+  Pin,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Wifi,
+  X,
+} from "lucide-react";
+import type { FrameSettingsRecord, MemoryRecord, ReactionRecord } from "@/db/repository";
 import { SelectorUbicacion } from "./SelectorUbicacion";
+
+export interface SenderFrameSummary {
+  id: string;
+  name: string;
+  pairCode: string;
+  effectivePairCode: string;
+  isDefault: boolean;
+  recipientLabel: string;
+  lastSeenFrameAt: string | null;
+  albumMode: "slideshow" | "pinned";
+  pinnedMemoryId: string | null;
+}
 
 interface PanelMarcoProps {
   settings: FrameSettingsRecord;
   reactions: ReactionRecord[];
   pairCode: string;
   vapidPublicKey: string;
+  frames: SenderFrameSummary[];
+  pinnedMemory: MemoryRecord | null;
+  r2PublicUrl: string;
   onSettingsUpdated: (settings: FrameSettingsRecord) => void;
+  onUnpinMemory: () => Promise<void>;
+  onSelectFrame: (frameId: string) => void;
+  onCreateFrame: (name: string) => Promise<void>;
+  onRenameFrame: (frameId: string, name: string) => Promise<void>;
+  onDeleteFrame: (frameId: string) => Promise<void>;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -39,7 +73,15 @@ export function PanelMarco({
   reactions,
   pairCode,
   vapidPublicKey,
+  frames,
+  pinnedMemory,
+  r2PublicUrl,
   onSettingsUpdated,
+  onUnpinMemory,
+  onSelectFrame,
+  onCreateFrame,
+  onRenameFrame,
+  onDeleteFrame,
 }: PanelMarcoProps) {
   const [senderName, setSenderName] = useState(settings.senderName);
   const [recipientLabel, setRecipientLabel] = useState(settings.recipientLabel);
@@ -60,8 +102,36 @@ export function PanelMarco({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [pushNotice, setPushNotice] = useState<string | null>(null);
+  const [reloadNotice, setReloadNotice] = useState<string | null>(null);
+  const [reloadingFrame, setReloadingFrame] = useState(false);
   const [testingPush, setTestingPush] = useState(false);
   const [copiedPair, setCopiedPair] = useState(false);
+
+  const [newFrameName, setNewFrameName] = useState("");
+  const [creatingFrame, setCreatingFrame] = useState(false);
+  const [editingFrameId, setEditingFrameId] = useState<string | null>(null);
+  const [editingFrameName, setEditingFrameName] = useState("");
+  const [frameActionError, setFrameActionError] = useState<string | null>(null);
+
+  // Sync form fields when switching active frame
+  useEffect(() => {
+    setSenderName(settings.senderName);
+    setRecipientLabel(settings.recipientLabel);
+    setFamilyMembers(settings.familyMembers);
+    setReturnDate(settings.returnDate ?? "");
+    setErasmusCity(settings.erasmusCity);
+    setErasmusLat(settings.erasmusLat);
+    setErasmusLon(settings.erasmusLon);
+    setHomeCity(settings.homeCity ?? "");
+    setHomeLat(settings.homeLat);
+    setHomeLon(settings.homeLon);
+    setSlideshowIntervalSec(settings.slideshowIntervalSec);
+    setNightStart(settings.nightStart);
+    setNightEnd(settings.nightEnd);
+    setWelcomeLetter(settings.welcomeLetter);
+    setSavedNotice(null);
+    setReloadNotice(null);
+  }, [settings]);
 
   const addMember = () => {
     const clean = memberInput.trim();
@@ -75,7 +145,7 @@ export function PanelMarco({
     setSaving(true);
     setSavedNotice(null);
     try {
-      const res = await fetch("/api/sender/settings", {
+      const res = await fetch(`/api/sender/settings?frameId=${encodeURIComponent(settings.frameId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -104,7 +174,7 @@ export function PanelMarco({
   };
 
   const handleResetWelcome = async () => {
-    const res = await fetch("/api/sender/settings", {
+    const res = await fetch(`/api/sender/settings?frameId=${encodeURIComponent(settings.frameId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ resetWelcome: true }),
@@ -113,6 +183,25 @@ export function PanelMarco({
       const json = (await res.json()) as { settings: FrameSettingsRecord };
       onSettingsUpdated(json.settings);
       setSavedNotice("Carta de estreno reiniciada (volverá a salir cerrada en el marco)");
+    }
+  };
+
+  const handleRemoteReload = async () => {
+    setReloadingFrame(true);
+    setReloadNotice(null);
+    try {
+      const res = await fetch(`/api/sender/frames/${encodeURIComponent(settings.frameId)}/reload`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        setReloadNotice("✓ Señal enviada: el marco se actualizará en unos segundos.");
+      } else {
+        setReloadNotice("No se pudo enviar la señal de actualización.");
+      }
+    } catch {
+      setReloadNotice("Error de conexión al actualizar el marco.");
+    } finally {
+      setReloadingFrame(false);
     }
   };
 
@@ -202,11 +291,72 @@ export function PanelMarco({
     }
   };
 
+  const handleCreateFrameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newFrameName.trim();
+    if (!clean || creatingFrame) return;
+    setCreatingFrame(true);
+    setFrameActionError(null);
+    try {
+      await onCreateFrame(clean);
+      setNewFrameName("");
+    } catch (err) {
+      setFrameActionError(err instanceof Error ? err.message : "No se pudo crear el marco");
+    } finally {
+      setCreatingFrame(false);
+    }
+  };
+
+  const activeFrameObj = frames.find((f) => f.id === settings.frameId) ?? null;
+  const effectiveCode = activeFrameObj?.effectivePairCode || pairCode;
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const pairUrl = pairCode ? `${origin}/marco?pair=${encodeURIComponent(pairCode)}` : `${origin}/marco`;
+  const pairUrl = effectiveCode ? `${origin}/marco?pair=${encodeURIComponent(effectiveCode)}` : `${origin}/marco`;
+
+  const pinnedThumbUrl = pinnedMemory
+    ? pinnedMemory.thumbKey
+      ? `${r2PublicUrl}/${pinnedMemory.thumbKey}`
+      : pinnedMemory.type === "photo" && pinnedMemory.mediaKey
+        ? `${r2PublicUrl}/${pinnedMemory.mediaKey}`
+        : null
+    : null;
 
   return (
     <div className="space-y-6">
+      {/* Active pinned memory banner (when pinned) */}
+      {settings.albumMode === "pinned" && settings.pinnedMemoryId && (
+        <section className="flex items-center justify-between gap-3 rounded-3xl border border-gold/40 bg-gold/10 p-4">
+          <div className="flex min-w-0 items-center gap-3">
+            {pinnedThumbUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={pinnedThumbUrl}
+                crossOrigin="anonymous"
+                alt={pinnedMemory?.caption ?? "Recuerdo fijado"}
+                className="h-12 w-12 shrink-0 rounded-xl object-cover"
+              />
+            ) : (
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gold/20 text-gold">
+                <Pin className="h-5 w-5" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wider text-gold">Fijado en el marco</p>
+              <p className="truncate text-sm text-paper">
+                {pinnedMemory?.caption || pinnedMemory?.location || "Recuerdo fijado"}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onUnpinMemory()}
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-gold px-4 text-xs font-semibold text-ink transition hover:opacity-90"
+          >
+            <Play className="h-3.5 w-3.5" />
+            Volver al carrusel
+          </button>
+        </section>
+      )}
+
       {/* Frame status card */}
       <section className="rounded-3xl border border-paper/10 bg-[#1F1A19] p-5">
         <div className="flex items-center justify-between">
@@ -256,11 +406,21 @@ export function PanelMarco({
             <Copy className="h-3.5 w-3.5" />
             {copiedPair ? "Enlace copiado" : "Copiar enlace de la tablet"}
           </button>
+          <button
+            type="button"
+            disabled={reloadingFrame}
+            onClick={() => void handleRemoteReload()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-xs text-paper/85 hover:bg-paper/20 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-gold ${reloadingFrame ? "animate-spin" : ""}`} />
+            {reloadingFrame ? "Actualizando…" : "Actualizar marco"}
+          </button>
         </div>
         <p className="mt-2 text-[11px] text-paper/50">
           En iPhone, añade primero Cerquica a tu pantalla de inicio (Compartir → Añadir a pantalla de inicio) para activar notificaciones.
         </p>
         {pushNotice && <p className="mt-2 text-xs text-emerald-300">{pushNotice}</p>}
+        {reloadNotice && <p className="mt-2 text-xs text-gold">{reloadNotice}</p>}
       </section>
 
       {/* Recent "Miss you" reactions (capped to latest 3) */}
@@ -288,6 +448,133 @@ export function PanelMarco({
               ))}
           </ul>
         )}
+      </section>
+
+      {/* Multi-frame management */}
+      <section className="space-y-3 rounded-3xl border border-paper/10 bg-[#1F1A19] p-5">
+        <div className="flex items-center gap-2">
+          <FrameIcon className="h-4 w-4 text-gold" />
+          <h3 className="font-serif text-lg italic text-paper">Tus marcos ({frames.length})</h3>
+        </div>
+        <p className="text-xs text-paper/55">
+          Gestiona varios marcos independientes (familia, pareja, abuelos) con su propia carta, galería y enlace.
+        </p>
+
+        <ul className="space-y-2">
+          {frames.map((frame) => {
+            const isActive = frame.id === settings.frameId;
+            const isEditing = editingFrameId === frame.id;
+            return (
+              <li
+                key={frame.id}
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-sm ${
+                  isActive ? "border-accent/50 bg-accent/10" : "border-paper/10 bg-canvas"
+                }`}
+              >
+                {isEditing ? (
+                  <div className="flex w-full items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={editingFrameName}
+                      onChange={(e) => setEditingFrameName(e.target.value)}
+                      className="min-w-0 flex-1 rounded-xl border border-paper/15 bg-[#1F1A19] px-3 py-1.5 text-sm text-paper"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (editingFrameName.trim()) {
+                          await onRenameFrame(frame.id, editingFrameName.trim());
+                        }
+                        setEditingFrameId(null);
+                      }}
+                      className="rounded-full bg-accent px-3 py-1 text-xs font-semibold text-paper"
+                    >
+                      Guardar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingFrameId(null)}
+                      className="rounded-full bg-paper/10 px-2.5 py-1 text-xs text-paper/75"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSelectFrame(frame.id)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate font-medium text-paper">
+                        {frame.name}
+                        {frame.isDefault && (
+                          <span className="ml-2 rounded-full bg-paper/10 px-2 py-0.5 text-[10px] text-paper/70">
+                            Principal
+                          </span>
+                        )}
+                      </p>
+                      <p className="truncate text-[11px] text-paper/55">
+                        Código: {frame.effectivePairCode || "desde .env"}
+                      </p>
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingFrameId(frame.id);
+                          setEditingFrameName(frame.name);
+                        }}
+                        className="rounded-full bg-paper/10 px-2.5 py-1 text-xs text-paper/80 hover:bg-paper/20"
+                      >
+                        Renombrar
+                      </button>
+                      {!frame.isDefault && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              typeof window !== "undefined" &&
+                              !window.confirm(`¿Eliminar el marco "${frame.name}" y todos sus recuerdos?`)
+                            ) {
+                              return;
+                            }
+                            await onDeleteFrame(frame.id);
+                          }}
+                          aria-label={`Eliminar marco ${frame.name}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-paper/10 text-rose-300 hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        <form onSubmit={handleCreateFrameSubmit} className="flex gap-2 pt-1">
+          <input
+            type="text"
+            maxLength={40}
+            value={newFrameName}
+            onChange={(e) => setNewFrameName(e.target.value)}
+            placeholder="Añadir otro marco (ej. Pareja)..."
+            className="min-w-0 flex-1 rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper outline-none focus:border-accent"
+          />
+          <button
+            type="submit"
+            disabled={!newFrameName.trim() || creatingFrame}
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-paper hover:bg-accent-dark disabled:opacity-45"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {creatingFrame ? "Creando…" : "Crear marco"}
+          </button>
+        </form>
+        {frameActionError && <p className="text-xs text-accent">{frameActionError}</p>}
       </section>
 
       {/* Settings form */}

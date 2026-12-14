@@ -1,5 +1,6 @@
 import { createInMemoryRepository, type CerquicaRepository } from "@/db/repository";
-import { IMMUTABLE_CACHE_CONTROL, type R2Service, validateUploadRequest } from "./r2";
+import { DEFAULT_FRAME_ID } from "@/db/schema";
+import { IMMUTABLE_CACHE_CONTROL, type R2Service, syncKeyForFrame, validateUploadRequest } from "./r2";
 
 interface StoredObject {
   body: Buffer;
@@ -84,8 +85,10 @@ export function getDevDemoStore(): DevDemoStore {
     async createPresignedReadUrl(key) {
       return `/api/dev-r2/${key}`;
     },
-    async readSyncVersion() {
-      const obj = objects.get("sync/version.json");
+    async readSyncVersion(frameId) {
+      const obj =
+        (frameId ? objects.get(syncKeyForFrame(frameId)) : undefined) ??
+        (frameId === DEFAULT_FRAME_ID || !frameId ? objects.get("sync/version.json") : undefined);
       if (!obj) return null;
       try {
         return JSON.parse(obj.body.toString("utf8"));
@@ -93,15 +96,26 @@ export function getDevDemoStore(): DevDemoStore {
         return null;
       }
     },
-    async publishSyncVersion(payload) {
-      objects.set("sync/version.json", {
+    async publishSyncVersion(payload, frameId) {
+      const stored: StoredObject = {
         body: Buffer.from(JSON.stringify(payload), "utf8"),
         contentType: "application/json",
         cacheControl: "no-store",
-      });
+      };
+      objects.set(syncKeyForFrame(frameId), stored);
+      if (frameId === DEFAULT_FRAME_ID || !frameId) {
+        objects.set("sync/version.json", stored);
+      }
     },
     async deleteKeys(keys) {
       for (const k of keys) objects.delete(k);
+    },
+    async listObjects() {
+      return Array.from(objects.entries()).map(([key, obj]) => ({
+        key,
+        sizeBytes: obj.body.byteLength,
+        lastModified: new Date().toISOString(),
+      }));
     },
   };
 
@@ -145,6 +159,7 @@ export function getDevDemoStore(): DevDemoStore {
       mimeType: "image/svg+xml",
       width: 1600,
       height: 1000,
+      sizeBytes: objects.get("media/demo-krakow.svg")?.body.byteLength ?? null,
     });
     await repo.markMemorySeen(m1.memory.id);
 
@@ -159,6 +174,7 @@ export function getDevDemoStore(): DevDemoStore {
       mimeType: "image/svg+xml",
       width: 1000,
       height: 1500,
+      sizeBytes: objects.get("media/demo-prague.svg")?.body.byteLength ?? null,
     });
     await repo.markMemorySeen(m2.memory.id);
 
@@ -183,13 +199,17 @@ export function getDevDemoStore(): DevDemoStore {
       mimeType: "image/svg+xml",
       width: 1600,
       height: 1000,
+      sizeBytes: objects.get("media/demo-vienna.svg")?.body.byteLength ?? null,
     });
 
-    await r2.publishSyncVersion({
-      version: m4.syncVersion,
-      latestMemoryId: m4.memory.id,
-      updatedAt: new Date().toISOString(),
-    });
+    await r2.publishSyncVersion(
+      {
+        version: m4.syncVersion,
+        latestMemoryId: m4.memory.id,
+        updatedAt: new Date().toISOString(),
+      },
+      DEFAULT_FRAME_ID
+    );
   })();
 
   globalForDemo.__cerquicaDevDemo = { repo, r2, objects };

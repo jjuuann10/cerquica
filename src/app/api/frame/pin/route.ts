@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireFrameOrSender } from "@/lib/auth";
+import { resolveFrameAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 const pinSchema = z.object({
@@ -9,8 +9,9 @@ const pinSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const denied = await requireFrameOrSender(request);
-  if (denied) return denied;
+  const { repo } = getRuntime();
+  const auth = await resolveFrameAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -24,13 +25,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
-  const { repo } = getRuntime();
   const settings = await repo.updateSettings(
     {
       albumMode: parsed.data.mode,
       pinnedMemoryId: parsed.data.mode === "pinned" ? (parsed.data.memoryId ?? null) : null,
     },
-    { bumpSync: false }
+    { bumpSync: false, frameId: auth.frameId }
   );
   return NextResponse.json({ settings });
 }

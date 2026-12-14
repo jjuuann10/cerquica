@@ -1,5 +1,12 @@
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { DEFAULT_FRAME_ID } from "@/db/schema";
 import type { ServerEnv } from "./env";
 
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
@@ -49,6 +56,13 @@ export interface SyncVersionPayload {
   version: number;
   latestMemoryId: string | null;
   updatedAt: string;
+  reloadNonce?: number;
+}
+
+export interface R2ObjectInfo {
+  key: string;
+  sizeBytes: number;
+  lastModified: string | null;
 }
 
 export interface R2Service {
@@ -65,9 +79,14 @@ export interface R2Service {
     thumbKey?: string;
   }>;
   createPresignedReadUrl(key: string, expiresInSec?: number): Promise<string>;
-  readSyncVersion(): Promise<SyncVersionPayload | null>;
-  publishSyncVersion(payload: SyncVersionPayload): Promise<void>;
+  readSyncVersion(frameId?: string): Promise<SyncVersionPayload | null>;
+  publishSyncVersion(payload: SyncVersionPayload, frameId?: string): Promise<void>;
   deleteKeys(keys: string[]): Promise<void>;
+  listObjects?(): Promise<R2ObjectInfo[]>;
+}
+
+export function syncKeyForFrame(frameId?: string): string {
+  return frameId ? `sync/${frameId}/version.json` : "sync/version.json";
 }
 
 export function createR2Service(
@@ -86,6 +105,22 @@ export function createR2Service(
   });
 
   const signHeaders = new Set(["content-type", "cache-control"]);
+
+  async function readSyncObject(Key: string): Promise<SyncVersionPayload | null> {
+    try {
+      const res = await client.send(
+        new GetObjectCommand({
+          Bucket: env.R2_BUCKET_NAME,
+          Key,
+        })
+      );
+      const text = await res.Body?.transformToString("utf-8");
+      if (!text) return null;
+      return JSON.parse(text) as SyncVersionPayload;
+    } catch {
+      return null;
+    }
+  }
 
   return {
     async createPresignedUpload(input) {
@@ -133,32 +168,41 @@ export function createR2Service(
       return getSignedUrl(client, cmd, { expiresIn: expiresInSec });
     },
 
-    async readSyncVersion() {
-      try {
-        const res = await client.send(
-          new GetObjectCommand({
-            Bucket: env.R2_BUCKET_NAME,
-            Key: "sync/version.json",
-          })
-        );
-        const text = await res.Body?.transformToString("utf-8");
-        if (!text) return null;
-        return JSON.parse(text) as SyncVersionPayload;
-      } catch {
+    async readSyncVersion(frameId) {
+      if (frameId) {
+        const scoped = await readSyncObject(syncKeyForFrame(frameId));
+        if (scoped) return scoped;
+        if (frameId === DEFAULT_FRAME_ID) {
+          return readSyncObject("sync/version.json");
+        }
         return null;
       }
+      return readSyncObject("sync/version.json");
     },
 
-    async publishSyncVersion(payload) {
+    async publishSyncVersion(payload, frameId) {
+      const body = JSON.stringify(payload);
+      const key = syncKeyForFrame(frameId);
       await client.send(
         new PutObjectCommand({
           Bucket: env.R2_BUCKET_NAME,
-          Key: "sync/version.json",
-          Body: JSON.stringify(payload),
+          Key: key,
+          Body: body,
           ContentType: "application/json",
           CacheControl: "no-store",
         })
       );
+      if (frameId === DEFAULT_FRAME_ID) {
+        await client.send(
+          new PutObjectCommand({
+            Bucket: env.R2_BUCKET_NAME,
+            Key: "sync/version.json",
+            Body: body,
+            ContentType: "application/json",
+            CacheControl: "no-store",
+          })
+        );
+      }
     },
 
     async deleteKeys(keys) {
@@ -172,6 +216,29 @@ export function createR2Service(
           }
         })
       );
+    },
+
+    async listObjects() {
+      const items: R2ObjectInfo[] = [];
+      let continuationToken: string | undefined;
+      do {
+        const res = await client.send(
+          new ListObjectsV2Command({
+            Bucket: env.R2_BUCKET_NAME,
+            ContinuationToken: continuationToken,
+          })
+        );
+        for (const obj of res.Contents ?? []) {
+          if (!obj.Key) continue;
+          items.push({
+            key: obj.Key,
+            sizeBytes: obj.Size ?? 0,
+            lastModified: obj.LastModified ? obj.LastModified.toISOString() : null,
+          });
+        }
+        continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+      } while (continuationToken);
+      return items;
     },
   };
 }

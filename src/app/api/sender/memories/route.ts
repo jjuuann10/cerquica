@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender } from "@/lib/auth";
+import { requireSender, resolveSenderFrameId } from "@/lib/auth";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const createMemorySchema = z
   .object({
+    frameId: z.string().uuid().optional(),
+    frameIds: z.array(z.string().uuid()).min(1).max(20).optional(),
     type: z.enum(["photo", "video", "note"]),
     caption: z.string().trim().max(600).nullable().optional(),
     location: z.string().trim().max(60).nullable().optional(),
@@ -16,6 +18,7 @@ const createMemorySchema = z
     width: z.number().int().positive().nullable().optional(),
     height: z.number().int().positive().nullable().optional(),
     durationSec: z.number().int().nonnegative().nullable().optional(),
+    sizeBytes: z.number().int().nonnegative().nullable().optional(),
     forMorning: z.boolean().optional(),
     createdAt: z
       .string()
@@ -36,7 +39,16 @@ export async function GET(request: Request) {
   if (denied) return denied;
 
   const { repo } = getRuntime();
-  const memories = await repo.listMemories();
+  const url = new URL(request.url);
+  if (url.searchParams.get("all") === "1") {
+    const memories = await repo.listAllMemories();
+    return NextResponse.json({ memories });
+  }
+
+  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  if (frameIdOrError instanceof NextResponse) return frameIdOrError;
+
+  const memories = await repo.listMemories(frameIdOrError);
   return NextResponse.json({ memories });
 }
 
@@ -57,6 +69,24 @@ export async function POST(request: Request) {
   }
 
   const { repo, r2, geocode } = getRuntime();
+
+  let targetFrameIds: string[];
+  if (parsed.data.frameIds && parsed.data.frameIds.length > 0) {
+    targetFrameIds = Array.from(new Set(parsed.data.frameIds));
+  } else if (parsed.data.frameId) {
+    targetFrameIds = [parsed.data.frameId];
+  } else {
+    const urlFrameId = await resolveSenderFrameId(request, repo);
+    if (urlFrameId instanceof NextResponse) return urlFrameId;
+    targetFrameIds = [urlFrameId];
+  }
+
+  // Verify every target frame exists
+  const resolvedFrames = await Promise.all(targetFrameIds.map((id) => repo.getFrameById(id)));
+  if (resolvedFrames.some((f) => !f)) {
+    return NextResponse.json({ error: "Uno de los marcos de destino no existe" }, { status: 404 });
+  }
+
   let locationLat = parsed.data.locationLat ?? null;
   let locationLon = parsed.data.locationLon ?? null;
 
@@ -72,7 +102,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const { memory, syncVersion } = await repo.createMemory({
+  const { memories, syncVersions } = await repo.createMemoriesForFrames(targetFrameIds, {
     type: parsed.data.type,
     caption: parsed.data.caption || null,
     location: parsed.data.location || null,
@@ -84,10 +114,24 @@ export async function POST(request: Request) {
     width: parsed.data.width ?? null,
     height: parsed.data.height ?? null,
     durationSec: parsed.data.durationSec ?? null,
+    sizeBytes: parsed.data.sizeBytes ?? null,
     forMorning: parsed.data.forMorning ?? false,
     ...(parsed.data.createdAt ? { createdAt: new Date(parsed.data.createdAt).toISOString() } : {}),
   });
 
-  await publishSyncBestEffort(r2, syncVersion, memory.id);
-  return NextResponse.json({ memory, syncVersion }, { status: 201 });
+  await Promise.all(
+    syncVersions.map((sv, idx) =>
+      publishSyncBestEffort(r2, sv.syncVersion, memories[idx]?.id ?? null, { frameId: sv.frameId })
+    )
+  );
+
+  return NextResponse.json(
+    {
+      memory: memories[0],
+      memories,
+      syncVersion: syncVersions[0].syncVersion,
+      syncVersions,
+    },
+    { status: 201 }
+  );
 }

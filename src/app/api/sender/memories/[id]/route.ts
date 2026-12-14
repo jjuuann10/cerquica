@@ -92,7 +92,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   if (res.syncVersion !== undefined) {
-    await publishSyncBestEffort(r2, res.syncVersion, res.memory.id);
+    await publishSyncBestEffort(r2, res.syncVersion, res.memory.id, { frameId: res.memory.frameId });
   }
   return NextResponse.json({ memory: res.memory });
 }
@@ -107,27 +107,29 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   }
 
   const { repo, r2 } = getRuntime();
-  const existing = await repo.getMemoryById(id);
-  if (!existing) {
-    return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
-  }
-
-  const keys = [existing.mediaKey, existing.thumbKey].filter((k): k is string => Boolean(k));
-  if (keys.length > 0) {
-    try {
-      await r2.deleteKeys(keys);
-    } catch (err) {
-      console.warn("[cerquica] R2 deleteKeys threw unexpectedly:", err);
-    }
-  }
-
   const { deleted, syncVersion } = await repo.deleteMemory(id);
   if (!deleted) {
     return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
   }
 
+  const candidateKeys = [deleted.mediaKey, deleted.thumbKey].filter((k): k is string => Boolean(k));
+  const orphanKeys: string[] = [];
+  for (const key of candidateKeys) {
+    if ((await repo.countMediaKeyReferences(key)) === 0) {
+      orphanKeys.push(key);
+    }
+  }
+
+  if (orphanKeys.length > 0) {
+    try {
+      await r2.deleteKeys(orphanKeys);
+    } catch (err) {
+      console.warn("[cerquica] R2 deleteKeys threw unexpectedly:", err);
+    }
+  }
+
   if (syncVersion !== undefined) {
-    await publishSyncBestEffort(r2, syncVersion, null);
+    await publishSyncBestEffort(r2, syncVersion, null, { frameId: deleted.frameId });
   }
   return NextResponse.json({ ok: true });
 }
