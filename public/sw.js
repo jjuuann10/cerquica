@@ -1,4 +1,4 @@
-const SHELL_CACHE = "cerquica-shell-v2";
+const SHELL_CACHE = "cerquica-shell-v3";
 const PHOTOS_CACHE = "cerquica-photos-v2";
 const MAX_CACHED_PHOTOS = 250;
 

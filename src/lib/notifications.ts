@@ -2,10 +2,16 @@ import webpush from "web-push";
 import type { CerquicaRepository, PushSubscriptionRecord } from "@/db/repository";
 
 export interface NotificationDeps {
-  sendPush?: (sub: PushSubscriptionRecord, payload: string) => Promise<void>;
+  sendPush?: (
+    sub: PushSubscriptionRecord,
+    payload: string,
+    options?: { TTL: number; urgency: "high" | "normal" | "low" | "very-low" }
+  ) => Promise<void>;
   hasVapid?: boolean;
   now?: Date;
 }
+
+export const PUSH_COOLDOWN_SECONDS = 10;
 
 let vapidInitialized = false;
 
@@ -21,6 +27,65 @@ function ensureVapidConfigured(): boolean {
   return true;
 }
 
+async function deliverToAllSubscriptions(
+  repo: CerquicaRepository,
+  payload: string,
+  deps: NotificationDeps = {}
+): Promise<{ delivered: number; total: number; pruned: number; errors: string[]; hasVapid: boolean }> {
+  const hasVapid = deps.hasVapid ?? ensureVapidConfigured();
+  if (!hasVapid) {
+    return { delivered: 0, total: 0, pruned: 0, errors: ["VAPID keys not configured"], hasVapid: false };
+  }
+
+  const subs = await repo.listPushSubscriptions();
+  if (subs.length === 0) {
+    return { delivered: 0, total: 0, pruned: 0, errors: [], hasVapid: true };
+  }
+
+  const sendOptions = { TTL: 86_400, urgency: "high" as const };
+  const sendFn =
+    deps.sendPush ??
+    (async (
+      sub: PushSubscriptionRecord,
+      data: string,
+      opts?: { TTL: number; urgency: "high" | "normal" | "low" | "very-low" }
+    ) => {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth },
+        },
+        data,
+        opts
+      );
+    });
+
+  let delivered = 0;
+  let pruned = 0;
+  const errors: string[] = [];
+
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await sendFn(sub, payload, sendOptions);
+        delivered += 1;
+      } catch (err) {
+        const status = (err as { statusCode?: number }).statusCode;
+        const body = (err as { body?: string }).body;
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("[cerquica] Web Push send failed:", { status, message, body });
+        errors.push(status ? `HTTP ${status}: ${body || message}` : message);
+        if (status === 404 || status === 410) {
+          await repo.deletePushSubscription(sub.endpoint);
+          pruned += 1;
+        }
+      }
+    })
+  );
+
+  return { delivered, total: subs.length, pruned, errors, hasVapid: true };
+}
+
 export async function notifyMissYou(
   repo: CerquicaRepository,
   input: {
@@ -31,19 +96,9 @@ export async function notifyMissYou(
   },
   deps: NotificationDeps = {}
 ): Promise<{ notified: boolean; throttled: boolean }> {
-  const claimed = await repo.tryClaimPushSlot(60, deps.now);
+  const claimed = await repo.tryClaimPushSlot(PUSH_COOLDOWN_SECONDS, deps.now);
   if (!claimed) {
     return { notified: false, throttled: true };
-  }
-
-  const hasVapid = deps.hasVapid ?? ensureVapidConfigured();
-  if (!hasVapid) {
-    return { notified: false, throttled: false };
-  }
-
-  const subs = await repo.listPushSubscriptions();
-  if (subs.length === 0) {
-    return { notified: false, throttled: false };
   }
 
   const who = input.fromMember?.trim();
@@ -55,32 +110,18 @@ export async function notifyMissYou(
     : "Alguien acaba de pensar en ti frente al marco.";
   const payload = JSON.stringify({ title, body, url: "/enviar" });
 
-  const sendFn =
-    deps.sendPush ??
-    (async (sub: PushSubscriptionRecord, data: string) => {
-      await webpush.sendNotification(
-        {
-          endpoint: sub.endpoint,
-          keys: { p256dh: sub.p256dh, auth: sub.auth },
-        },
-        data
-      );
-    });
+  const result = await deliverToAllSubscriptions(repo, payload, deps);
+  return { notified: result.delivered > 0, throttled: false };
+}
 
-  let delivered = 0;
-  await Promise.all(
-    subs.map(async (sub) => {
-      try {
-        await sendFn(sub, payload);
-        delivered += 1;
-      } catch (err) {
-        const status = (err as { statusCode?: number }).statusCode;
-        if (status === 404 || status === 410) {
-          await repo.deletePushSubscription(sub.endpoint);
-        }
-      }
-    })
-  );
-
-  return { notified: delivered > 0, throttled: false };
+export async function sendTestPushNotification(
+  repo: CerquicaRepository,
+  deps: NotificationDeps = {}
+): Promise<{ delivered: number; total: number; pruned: number; errors: string[]; hasVapid: boolean }> {
+  const payload = JSON.stringify({
+    title: "Cerquica · Aviso de prueba ❤️",
+    body: "Las notificaciones están llegando correctamente a tu móvil.",
+    url: "/enviar",
+  });
+  return deliverToAllSubscriptions(repo, payload, deps);
 }

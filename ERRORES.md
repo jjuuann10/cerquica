@@ -49,3 +49,11 @@ Documento vivo donde se registran los fallos detectados durante el desarrollo, p
 - **Síntoma:** Al pulsar *«Editar»* en el historial de `/enviar`, solo se abría un campo de texto inline muy básico sin poder modificar ubicación ni fecha, y la fecha no aparecía junto a la ubicación en las fotos del marco.
 - **Causa raíz:** El editor inline original solo enviaba `caption` y `createdAt` no se exponía ni en los formularios de subida ni en el endpoint `PATCH /api/sender/memories/[id]`.
 - **Solución:** Se creó un modal superpuesto completo sobre la publicación en `HistorialRecuerdos.tsx` para editar pie de foto, ubicación (con autocompletado) y fecha; se añadió selector de fecha (hoy por defecto) en `FormularioMedia.tsx`, `FormularioNota.tsx` y la API (`POST`/`PATCH`), y se muestra la fecha junto a la ubicación en `VisorCuadro.tsx` y `RegaloPendiente.tsx`.
+
+## 9. Notificaciones Web Push retrasadas o silenciadas en iPhone (APNs y cooldown de 60 s)
+- **Síntoma:** Al pulsar *«Te echo de menos»* desde el marco, en iOS algunas notificaciones no llegaban o quedaban silenciadas cuando dos personas pulsaban seguidas.
+- **Causa raíz:**
+  1. `webpush.sendNotification` no enviaba `{ TTL: 86400, urgency: "high" }`, por lo que Apple APNs podía retrasar o descartar el aviso en reposo.
+  2. El cooldown global de 60 s bloqueaba avisos reales cuando dos familiares pulsaban seguidos (por ejemplo con 15–30 s de diferencia).
+  3. `/enviar` no refrescaba el registro de `/sw.js` al abrirse ni tenía un botón de diagnóstico para renovar o probar la suscripción push.
+- **Solución:** Se añadió `{ TTL: 86400, urgency: "high" }` y logging detallado de errores APNs en `src/lib/notifications.ts`, se redujo el cooldown a 10 s, se añadió `POST /api/sender/push/test` + botón *«Probar aviso»* y renovación limpia de suscripción en `PanelMarco.tsx`, y se registra `/sw.js` al cargar `/enviar`.

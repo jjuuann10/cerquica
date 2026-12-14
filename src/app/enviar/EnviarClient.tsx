@@ -55,6 +55,13 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     void loadAll();
   }, [loadAll]);
 
+  // Keep Service Worker fresh on the sender PWA so push notifications always use latest sw.js
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
   const recentLocations = useMemo(() => getRecentLocations(memories, 6), [memories]);
 
   const handlePinMemory = async (memoryId: string | null) => {

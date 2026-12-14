@@ -60,6 +60,7 @@ export function PanelMarco({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [pushNotice, setPushNotice] = useState<string | null>(null);
+  const [testingPush, setTestingPush] = useState(false);
   const [copiedPair, setCopiedPair] = useState(false);
 
   const addMember = () => {
@@ -132,7 +133,18 @@ export function PanelMarco({
         return;
       }
       const reg = await navigator.serviceWorker.register("/sw.js");
+      await reg.update().catch(() => {});
       await navigator.serviceWorker.ready;
+      const existingSub = await reg.pushManager.getSubscription();
+      if (existingSub) {
+        const oldEndpoint = existingSub.endpoint;
+        await existingSub.unsubscribe().catch(() => {});
+        await fetch("/api/sender/push", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: oldEndpoint }),
+        }).catch(() => {});
+      }
       const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
@@ -145,10 +157,48 @@ export function PanelMarco({
         body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
       });
       if (res.ok) {
-        setPushNotice("✓ Notificaciones activadas en este móvil.");
+        setPushNotice("✓ Notificaciones activadas en este móvil. Pulsa «Probar aviso» para comprobarlo.");
+      } else {
+        setPushNotice("No se pudo guardar la suscripción en el servidor.");
       }
     } catch {
       setPushNotice("No se pudieron activar las notificaciones en este dispositivo.");
+    }
+  };
+
+  const handleTestPush = async () => {
+    setTestingPush(true);
+    setPushNotice(null);
+    try {
+      const res = await fetch("/api/sender/push/test", { method: "POST" });
+      if (!res.ok) {
+        setPushNotice("Error al enviar la prueba.");
+        return;
+      }
+      const data = (await res.json()) as {
+        delivered: number;
+        total: number;
+        pruned: number;
+        errors: string[];
+        hasVapid: boolean;
+      };
+      if (!data.hasVapid) {
+        setPushNotice("Faltan las claves VAPID en el servidor.");
+      } else if (data.total === 0) {
+        setPushNotice("No hay ningún móvil suscrito. Pulsa primero «Activar avisos ❤️ en este móvil».");
+      } else if (data.delivered > 0) {
+        setPushNotice(
+          `✓ Notificación de prueba enviada (${data.delivered}/${data.total}). Si no aparece en iPhone, bloquea la pantalla o revisa Ajustes → Notificaciones → Cerquica.`
+        );
+      } else {
+        setPushNotice(
+          `No se pudo entregar (${data.errors[0] || "suscripción caducada"}). Pulsa «Activar avisos ❤️ en este móvil» para renovarla.`
+        );
+      }
+    } catch {
+      setPushNotice("Error de conexión al probar los avisos.");
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -180,6 +230,15 @@ export function PanelMarco({
           >
             <Bell className="h-3.5 w-3.5" />
             Activar avisos ❤️ en este móvil
+          </button>
+          <button
+            type="button"
+            disabled={testingPush}
+            onClick={() => void handleTestPush()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-xs text-paper/85 hover:bg-paper/20 disabled:opacity-50"
+          >
+            <Bell className="h-3.5 w-3.5 text-gold" />
+            {testingPush ? "Probando…" : "Probar aviso"}
           </button>
           <button
             type="button"
