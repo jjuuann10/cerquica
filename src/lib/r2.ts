@@ -1,0 +1,143 @@
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type { ServerEnv } from "./env";
+
+export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+const PHOTO_MIMES: Record<string, string> = {
+  "image/webp": "webp",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+};
+
+const VIDEO_MIMES: Record<string, string> = {
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+};
+
+export function validateUploadRequest(input: {
+  kind: "photo" | "video";
+  mimeType: string;
+  sizeBytes: number;
+}): { ok: true; ext: string } | { ok: false; error: string } {
+  if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0) {
+    return { ok: false, error: "Tamaño de archivo inválido" };
+  }
+  if (input.kind === "photo") {
+    const ext = PHOTO_MIMES[input.mimeType];
+    if (!ext) return { ok: false, error: "Formato de foto no soportado" };
+    if (input.sizeBytes > MAX_PHOTO_BYTES) return { ok: false, error: "La foto supera el límite de 15 MB" };
+    return { ok: true, ext };
+  }
+  const ext = VIDEO_MIMES[input.mimeType];
+  if (!ext) return { ok: false, error: "Formato de vídeo no soportado" };
+  if (input.sizeBytes > MAX_VIDEO_BYTES) return { ok: false, error: "El vídeo supera el límite de 100 MB" };
+  return { ok: true, ext };
+}
+
+export interface SyncVersionPayload {
+  version: number;
+  latestMemoryId: string | null;
+  updatedAt: string;
+}
+
+export interface R2Service {
+  createPresignedUpload(input: {
+    kind: "photo" | "video";
+    mimeType: string;
+    sizeBytes: number;
+    includeThumb: boolean;
+  }): Promise<{
+    uploadUrl: string;
+    key: string;
+    cacheControl: string;
+    thumbUploadUrl?: string;
+    thumbKey?: string;
+  }>;
+  publishSyncVersion(payload: SyncVersionPayload): Promise<void>;
+  deleteKeys(keys: string[]): Promise<void>;
+}
+
+export function createR2Service(
+  env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCESS_KEY_ID" | "R2_SECRET_ACCESS_KEY" | "R2_BUCKET_NAME">
+): R2Service {
+  const client = new S3Client({
+    region: "auto",
+    endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+    },
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
+  });
+
+  const signHeaders = new Set(["content-type", "cache-control"]);
+
+  return {
+    async createPresignedUpload(input) {
+      const check = validateUploadRequest(input);
+      if (!check.ok) throw new Error(check.error);
+
+      const id = crypto.randomUUID();
+      const key = `media/${id}.${check.ext}`;
+      const putMedia = new PutObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: key,
+        ContentType: input.mimeType,
+        ContentLength: input.sizeBytes,
+        CacheControl: IMMUTABLE_CACHE_CONTROL,
+      });
+      const uploadUrl = await getSignedUrl(client, putMedia, {
+        expiresIn: 600,
+        signableHeaders: signHeaders,
+      });
+
+      if (!input.includeThumb) {
+        return { uploadUrl, key, cacheControl: IMMUTABLE_CACHE_CONTROL };
+      }
+
+      const thumbKey = `thumbs/${id}.jpg`;
+      const putThumb = new PutObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: thumbKey,
+        ContentType: "image/jpeg",
+        CacheControl: IMMUTABLE_CACHE_CONTROL,
+      });
+      const thumbUploadUrl = await getSignedUrl(client, putThumb, {
+        expiresIn: 600,
+        signableHeaders: signHeaders,
+      });
+
+      return { uploadUrl, key, cacheControl: IMMUTABLE_CACHE_CONTROL, thumbUploadUrl, thumbKey };
+    },
+
+    async publishSyncVersion(payload) {
+      await client.send(
+        new PutObjectCommand({
+          Bucket: env.R2_BUCKET_NAME,
+          Key: "sync/version.json",
+          Body: JSON.stringify(payload),
+          ContentType: "application/json",
+          CacheControl: "no-store",
+        })
+      );
+    },
+
+    async deleteKeys(keys) {
+      const valid = keys.filter(Boolean);
+      await Promise.all(
+        valid.map(async (Key) => {
+          try {
+            await client.send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key }));
+          } catch (err) {
+            console.warn(`[cerquica] Failed to delete R2 key ${Key}:`, err);
+          }
+        })
+      );
+    },
+  };
+}
