@@ -309,4 +309,61 @@ describe("MarcoClient", () => {
     fireEvent.click(within(playerDialog).getByRole("button", { name: /Siguiente recuerdo/i }));
     expect(await within(playerDialog).findByText("Reloj astronómico")).toBeInTheDocument();
   });
+
+  it("spawns heart at exact double-tap coordinates as a silent heart (no miss_you) and sends named miss_you cleanly from menu", async () => {
+    const m1 = makeMemory("1", { caption: "Foto bonita" });
+    const reactionPayloads: Array<{ kind: string; fromMember: string | null }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(JSON.stringify({ settings: makeSettings(), memories: [m1], unreadQueue: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/frame/reactions")) {
+        reactionPayloads.push(JSON.parse(String(init?.body ?? "{}")) as { kind: string; fromMember: string | null });
+        return new Response(JSON.stringify({ reaction: { id: "r1" }, notified: false, throttled: false }), {
+          status: 201,
+        });
+      }
+      return new Response(JSON.stringify({ weather: null }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MarcoClient r2PublicUrl="/api/media" />);
+    expect(await screen.findByText("Foto bonita")).toBeInTheDocument();
+
+    const frameStage = screen.getByTestId("frame-stage");
+    // Double-tap at (142, 268) on the photo -> heart spawns at (142px, 268px) and posts kind="heart"
+    fireEvent.touchStart(frameStage, { touches: [{ clientX: 142, clientY: 268 }] });
+    fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 142, clientY: 268 }] });
+    fireEvent.touchStart(frameStage, { touches: [{ clientX: 142, clientY: 268 }] });
+    fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 142, clientY: 268 }] });
+
+    const burst = await screen.findByTestId("heart-burst");
+    expect(burst).toHaveStyle({ left: "142px", top: "268px" });
+    await waitFor(() => {
+      expect(reactionPayloads).toHaveLength(1);
+    });
+    expect(reactionPayloads[0]).toMatchObject({ kind: "heart", fromMember: null });
+
+    // Open menu and rapidly tap "Te echo de menos" -> "Papá" (must NOT fire ghost null miss_you)
+    fireEvent.touchStart(frameStage, { touches: [{ clientX: 200, clientY: 400 }] });
+    fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 200, clientY: 280 }] });
+    const missYouBtn = await screen.findByRole("button", { name: /Te echo de menos/i });
+    fireEvent.touchStart(missYouBtn, { touches: [{ clientX: 200, clientY: 500 }] });
+    fireEvent.touchEnd(missYouBtn, { changedTouches: [{ clientX: 200, clientY: 500 }] });
+    fireEvent.click(missYouBtn);
+
+    const papaBtn = await screen.findByRole("button", { name: "Papá" });
+    fireEvent.touchStart(papaBtn, { touches: [{ clientX: 200, clientY: 500 }] });
+    fireEvent.touchEnd(papaBtn, { changedTouches: [{ clientX: 200, clientY: 500 }] });
+    fireEvent.click(papaBtn);
+
+    await waitFor(() => {
+      expect(reactionPayloads).toHaveLength(2);
+    });
+    expect(reactionPayloads[1]).toMatchObject({ kind: "miss_you", fromMember: "Papá" });
+  });
 });

@@ -24,7 +24,7 @@ describe("notifyMissYou (Web Push only)", () => {
     expect(first).toEqual({ notified: true, throttled: false });
     expect(sendPush).toHaveBeenCalledTimes(2);
     const payload = JSON.parse((sendPush.mock.calls[0] as unknown[])[1] as string);
-    expect(payload.title).toContain("Mamá");
+    expect(payload.title).toBe("Mamá te extraña ❤️");
     expect(await repo.listPushSubscriptions()).toHaveLength(1);
 
     // Immediate second call is throttled

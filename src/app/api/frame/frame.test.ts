@@ -103,4 +103,24 @@ describe("frame API routes", () => {
     const data = (await res.json()) as { reaction: { fromMember: string } };
     expect(data.reaction.fromMember).toBe("Mamá");
   });
+
+  it("does NOT send push notifications or consume push throttle slot on photo heart likes", async () => {
+    await repo.upsertPushSubscription({ endpoint: "https://push.example/ok", p256dh: "k1", auth: "a1" });
+
+    const heartRes = await postReaction(
+      new Request("http://localhost/api/frame/reactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: frameCookieHeader },
+        body: JSON.stringify({ kind: "heart", fromMember: null }),
+      })
+    );
+    expect(heartRes.status).toBe(201);
+    const heartData = (await heartRes.json()) as { notified: boolean; throttled: boolean };
+    expect(heartData.notified).toBe(false);
+    expect(heartData.throttled).toBe(false);
+
+    // Crucial: a heart like must NOT claim lastPushSentAt / throttle slot
+    const settingsAfterHeart = await repo.getSettings();
+    expect(settingsAfterHeart.lastPushSentAt).toBeNull();
+  });
 });

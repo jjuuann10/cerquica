@@ -47,7 +47,9 @@ export async function notifyMissYou(
   }
 
   const who = input.fromMember?.trim();
-  const title = who ? `❤️ ${who} te echa de menos` : `❤️ Te echan de menos desde ${input.recipientLabel}`;
+  const title = who
+    ? `${who} te extraña ❤️`
+    : `Desde ${input.recipientLabel} te extrañan ❤️`;
   const body = input.caption?.trim()
     ? `Estaban mirando: "${input.caption.trim().slice(0, 90)}"`
     : "Alguien acaba de pensar en ti frente al marco.";

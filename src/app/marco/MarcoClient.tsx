@@ -45,7 +45,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const [replayingLetter, setReplayingLetter] = useState(false);
   const [videoUnmuted, setVideoUnmuted] = useState(false);
   const [tapHintVisible, setTapHintVisible] = useState(false);
-  const [heartBurstKey, setHeartBurstKey] = useState(0);
+  const [heartBursts, setHeartBursts] = useState<Array<{ id: number; x: number | null; y: number | null }>>([]);
   const [now, setNow] = useState(() => new Date());
   const [wakeOverrideUntilMs, setWakeOverrideUntilMs] = useState<number | null>(null);
 
@@ -53,6 +53,8 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const pendingSeenIdsRef = useRef<Set<string>>(new Set());
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapTimeRef = useRef<number>(0);
+  const lastTouchTimeRef = useRef<number>(0);
+  const heartIdRef = useRef<number>(0);
   const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -405,8 +407,33 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     }
   };
 
+  const spawnHeart = useCallback((x: number | null = null, y: number | null = null) => {
+    const id = ++heartIdRef.current;
+    setHeartBursts((prev) => [...prev.slice(-8), { id, x, y }]);
+    setTimeout(() => {
+      setHeartBursts((prev) => prev.filter((b) => b.id !== id));
+    }, 1900);
+  }, []);
+
+  const handlePhotoHeart = async (x: number, y: number) => {
+    spawnHeart(x, y);
+    try {
+      await fetch("/api/frame/reactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "heart",
+          memoryId: currentMemory?.id ?? null,
+          fromMember: null,
+        }),
+      });
+    } catch {
+      // Offline silent
+    }
+  };
+
   const handleSendMissYou = async (fromMember?: string) => {
-    setHeartBurstKey((k) => k + 1);
+    spawnHeart(null, null);
     try {
       await fetch("/api/frame/reactions", {
         method: "POST",
@@ -431,7 +458,11 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     if (idx !== -1) setDeckIndex(idx);
   };
 
+  const hasOverlayOpen = menuOpen || galleryOpen || globeOpen || replayingLetter;
+
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (hasOverlayOpen) return;
+    lastTouchTimeRef.current = Date.now();
     const t = e.touches[0];
     if (!t) return;
     touchStartRef.current = { x: t.clientX, y: t.clientY };
@@ -440,17 +471,13 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const handleGestureEnd = (endX: number, endY: number) => {
     const start = touchStartRef.current;
     touchStartRef.current = null;
-    if (!start) return;
+    if (!start || hasOverlayOpen) return;
 
     const dx = endX - start.x;
     const dy = start.y - endY; // positive = swipe up
 
     if (dy >= SWIPE_UP_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
       openMenu();
-      return;
-    }
-    if (dy <= -SWIPE_UP_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx) && menuOpen) {
-      closeMenu();
       return;
     }
     if (Math.abs(dx) >= SWIPE_HORIZONTAL_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) && deck.length > 1) {
@@ -464,10 +491,10 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       const nowMs = Date.now();
       if (nowMs - lastTapTimeRef.current < 320) {
         lastTapTimeRef.current = 0;
-        void handleSendMissYou(undefined);
+        void handlePhotoHeart(endX, endY);
       } else {
         lastTapTimeRef.current = nowMs;
-        if (!menuOpen && currentMemory?.type !== "video") {
+        if (currentMemory?.type !== "video") {
           showSubtleHint();
         }
       }
@@ -475,18 +502,20 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   };
 
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (hasOverlayOpen) return;
+    lastTouchTimeRef.current = Date.now();
     const t = e.changedTouches[0];
     if (!t) return;
     handleGestureEnd(t.clientX, t.clientY);
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (hasOverlayOpen || e.button !== 0 || Date.now() - lastTouchTimeRef.current < 600) return;
     touchStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (hasOverlayOpen || e.button !== 0 || Date.now() - lastTouchTimeRef.current < 600) return;
     handleGestureEnd(e.clientX, e.clientY);
   };
 
@@ -641,12 +670,21 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         </div>
       )}
 
-      {/* Floating heart burst feedback */}
-      {heartBurstKey > 0 && (
-        <div key={heartBurstKey} className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+      {/* Floating heart burst feedback at exact tap coordinates (or centered for menu button) */}
+      {heartBursts.map((burst) => (
+        <div
+          key={burst.id}
+          data-testid="heart-burst"
+          style={
+            burst.x !== null && burst.y !== null
+              ? { left: `${burst.x}px`, top: `${burst.y}px` }
+              : { left: "50%", top: "50%" }
+          }
+          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-1/2"
+        >
           <Heart className="h-24 w-24 fill-accent text-accent animate-float-heart drop-shadow-2xl" />
         </div>
-      )}
+      ))}
 
       {/* Swipe-up menu overlay */}
       {menuOpen && (

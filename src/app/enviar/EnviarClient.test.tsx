@@ -159,7 +159,7 @@ describe("EnviarClient", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /^Marco$/i }));
-    expect(await screen.findByText(/Mamá te echó de menos/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Mamá te extraña ❤️/i)).toBeInTheDocument();
     expect(screen.getByText("Nevando")).toBeInTheDocument();
   });
 });

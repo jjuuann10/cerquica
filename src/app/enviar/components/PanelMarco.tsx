@@ -210,18 +210,23 @@ export function PanelMarco({
           <Heart className="h-4 w-4 fill-accent text-accent" />
           Abrazos recibidos
         </h3>
-        {reactions.length === 0 ? (
+        {reactions.filter((r) => r.kind === "miss_you").length === 0 ? (
           <p className="text-xs text-paper/55">Todavía no han pulsado &ldquo;Te echo de menos&rdquo;.</p>
         ) : (
           <ul className="space-y-2">
-            {reactions.slice(0, 6).map((r) => (
-              <li key={r.id} className="flex items-center justify-between text-sm text-paper/85">
-                <span>
-                  ❤️ {r.fromMember ? `${r.fromMember} te echó de menos` : `Te echaron de menos desde ${settings.recipientLabel}`}
-                </span>
-                <span className="text-xs text-paper/50">{formatRelativeTime(r.createdAt)}</span>
-              </li>
-            ))}
+            {reactions
+              .filter((r) => r.kind === "miss_you")
+              .slice(0, 6)
+              .map((r) => (
+                <li key={r.id} className="flex items-center justify-between text-sm text-paper/85">
+                  <span>
+                    {r.fromMember
+                      ? `${r.fromMember} te extraña ❤️`
+                      : `Desde ${settings.recipientLabel} te extrañan ❤️`}
+                  </span>
+                  <span className="text-xs text-paper/50">{formatRelativeTime(r.createdAt)}</span>
+                </li>
+              ))}
           </ul>
         )}
       </section>

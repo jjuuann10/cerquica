@@ -37,12 +37,15 @@ export async function POST(request: Request) {
     }),
   ]);
 
-  const { notified, throttled } = await notifyMissYou(repo, {
-    senderName: settings.senderName,
-    recipientLabel: settings.recipientLabel,
-    fromMember: reaction.fromMember,
-    caption: memory?.caption ?? memory?.location ?? null,
-  });
+  const { notified, throttled } =
+    parsed.data.kind === "miss_you"
+      ? await notifyMissYou(repo, {
+          senderName: settings.senderName,
+          recipientLabel: settings.recipientLabel,
+          fromMember: reaction.fromMember,
+          caption: memory?.caption ?? memory?.location ?? null,
+        })
+      : { notified: false, throttled: false };
 
   return NextResponse.json({ reaction, notified, throttled }, { status: 201 });
 }
