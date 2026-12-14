@@ -38,6 +38,7 @@ describe("r2 upload validation & presigned URLs", () => {
       includeThumb: true,
     });
 
+    expect(signed.uploadUrl).toContain("https://acc123.r2.cloudflarestorage.com/cerquica/media/");
     expect(signed.uploadUrl).not.toContain("x-amz-checksum-crc32");
     expect(signed.uploadUrl).not.toContain("x-amz-sdk-checksum-algorithm");
     expect(decodeURIComponent(signed.uploadUrl)).toContain("cache-control");
