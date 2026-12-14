@@ -32,3 +32,4 @@ Lista viva de tareas pendientes, en curso y completadas del proyecto.
 - [x] **Modal superpuesto de edición de recuerdos** — ventana emergente con vista previa de la publicación para editar texto, ubicación y fecha.
 - [x] **Fecha del recuerdo junto a la ubicación** — fecha de hoy por defecto, editable al subir y al editar, visible junto a la ubicación en el marco y en los regalos.
 - [x] **Nueva paleta de alto contraste en el globo terráqueo** — océano azul marino, continentes verde salvia oscuro y etiquetas de ciudades sobre cápsulas oscuras legibles desde lejos.
+- [x] **Mejoras de UX en `/enviar` y Modo Reposo nocturno** — eliminado el scroll horizontal en móvil, tope de 3 abrazos recibidos, historial compacto de 3 recuerdos + modal «Ver más» con buscador por texto/ubicación/fecha, y modo noche siempre visible en modo reposo con reloj tenue y botón de despertar 15 min.

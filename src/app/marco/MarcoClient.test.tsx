@@ -251,9 +251,8 @@ describe("MarcoClient", () => {
     try {
       render(<MarcoClient r2PublicUrl="/api/media" />);
 
-      const nightScreen = await screen.findByTestId("night-mode-screen");
-      fireEvent.click(nightScreen);
-
+      // Standby night mode shows the clock, pending gift hint, and wake button immediately without tapping first
+      await screen.findByTestId("night-mode-screen");
       expect(screen.getByText(/Hay 1 regalo nuevo esperando/i)).toBeInTheDocument();
       const wakeBtn = screen.getByRole("button", { name: /Despertar 15 min/i });
       fireEvent.click(wakeBtn);

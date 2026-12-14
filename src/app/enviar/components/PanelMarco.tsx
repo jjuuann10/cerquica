@@ -263,7 +263,7 @@ export function PanelMarco({
         {pushNotice && <p className="mt-2 text-xs text-emerald-300">{pushNotice}</p>}
       </section>
 
-      {/* Recent "Miss you" reactions */}
+      {/* Recent "Miss you" reactions (capped to latest 3) */}
       <section className="rounded-3xl border border-paper/10 bg-[#1F1A19] p-5">
         <h3 className="mb-3 flex items-center gap-2 font-serif text-lg italic text-paper">
           <Heart className="h-4 w-4 fill-accent text-accent" />
@@ -275,15 +275,15 @@ export function PanelMarco({
           <ul className="space-y-2">
             {reactions
               .filter((r) => r.kind === "miss_you")
-              .slice(0, 6)
+              .slice(0, 3)
               .map((r) => (
-                <li key={r.id} className="flex items-center justify-between text-sm text-paper/85">
-                  <span>
+                <li key={r.id} className="flex items-center justify-between gap-2 text-sm text-paper/85">
+                  <span className="min-w-0 truncate">
                     {r.fromMember
                       ? `${r.fromMember} te extraña ❤️`
                       : `Desde ${settings.recipientLabel} te extrañan ❤️`}
                   </span>
-                  <span className="text-xs text-paper/50">{formatRelativeTime(r.createdAt)}</span>
+                  <span className="shrink-0 text-xs text-paper/50">{formatRelativeTime(r.createdAt)}</span>
                 </li>
               ))}
           </ul>
@@ -291,26 +291,26 @@ export function PanelMarco({
       </section>
 
       {/* Settings form */}
-      <form onSubmit={handleSaveSettings} className="space-y-4 rounded-3xl border border-paper/10 bg-[#1F1A19] p-5">
+      <form onSubmit={handleSaveSettings} className="space-y-4 overflow-hidden rounded-3xl border border-paper/10 bg-[#1F1A19] p-5">
         <h3 className="font-serif text-xl italic text-paper">Ajustes del marco</h3>
 
         <div className="grid grid-cols-2 gap-3">
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs text-paper/70">Tu nombre</label>
             <input
               type="text"
               value={senderName}
               onChange={(e) => setSenderName(e.target.value)}
-              className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2.5 text-sm text-paper"
+              className="w-full min-w-0 rounded-xl border border-paper/15 bg-canvas px-3 py-2.5 text-sm text-paper"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs text-paper/70">Nombre de tu casa</label>
             <input
               type="text"
               value={recipientLabel}
               onChange={(e) => setRecipientLabel(e.target.value)}
-              className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2.5 text-sm text-paper"
+              className="w-full min-w-0 rounded-xl border border-paper/15 bg-canvas px-3 py-2.5 text-sm text-paper"
             />
           </div>
         </div>
@@ -323,12 +323,12 @@ export function PanelMarco({
               value={memberInput}
               onChange={(e) => setMemberInput(e.target.value)}
               placeholder="Añadir nombre..."
-              className="flex-1 rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
+              className="min-w-0 flex-1 rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
             />
             <button
               type="button"
               onClick={addMember}
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-paper"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-paper"
               aria-label="Añadir familiar"
             >
               <Plus className="h-4 w-4" />
@@ -373,16 +373,16 @@ export function PanelMarco({
         />
 
         <div className="grid grid-cols-2 gap-3">
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs text-paper/70">Fecha de vuelta</label>
             <input
               type="date"
               value={returnDate}
               onChange={(e) => setReturnDate(e.target.value)}
-              className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
+              className="block w-full min-w-0 max-w-full appearance-none rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs text-paper/70">Segundos por foto</label>
             <input
               type="number"
@@ -390,28 +390,28 @@ export function PanelMarco({
               max={600}
               value={slideshowIntervalSec}
               onChange={(e) => setSlideshowIntervalSec(Number(e.target.value) || 25)}
-              className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
+              className="w-full min-w-0 rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs text-paper/70">Modo noche desde</label>
             <input
               type="time"
               value={nightStart}
               onChange={(e) => setNightStart(e.target.value)}
-              className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
+              className="block w-full min-w-0 max-w-full appearance-none rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-xs text-paper/70">Modo noche hasta</label>
             <input
               type="time"
               value={nightEnd}
               onChange={(e) => setNightEnd(e.target.value)}
-              className="w-full rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
+              className="block w-full min-w-0 max-w-full appearance-none rounded-xl border border-paper/15 bg-canvas px-3 py-2 text-sm text-paper"
             />
           </div>
         </div>

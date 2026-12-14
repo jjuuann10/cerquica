@@ -108,27 +108,27 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
   const frameActive = Boolean(settings.lastSeenFrameAt);
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-lg flex-col bg-canvas pb-28 text-paper">
+    <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col overflow-x-clip bg-canvas pb-28 text-paper">
       {/* Header */}
-      <header className="flex items-center justify-between border-b border-paper/10 px-5 py-4">
-        <div className="flex items-center gap-3">
+      <header className="flex items-center justify-between gap-2 border-b border-paper/10 px-4 py-4 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
           <CerquicaIsotipo className="h-10 w-10 shrink-0 rounded-xl shadow-md" />
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <CerquicaWordmark as="h1" size="md" />
               {frameActive && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-paper/10 bg-[#221a1a] px-2.5 py-0.5 text-[11px] font-medium text-paper/80">
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-paper/10 bg-[#221a1a] px-2.5 py-0.5 text-[11px] font-medium text-paper/80">
                   <span className="h-1.5 w-1.5 rounded-full bg-gold" />
                   Marco activo
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs text-paper/60">
+            <p className="mt-1 truncate text-xs text-paper/60">
               Enviando desde {settings.erasmusCity} a {settings.recipientLabel}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <a
             href="/marco"
             className="rounded-full border border-paper/10 bg-paper/10 px-3.5 py-1.5 text-xs font-medium text-paper/90 transition hover:bg-paper/20"

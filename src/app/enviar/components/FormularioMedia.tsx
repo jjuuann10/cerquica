@@ -237,7 +237,7 @@ export function FormularioMedia({
           aria-label="Fecha del recuerdo"
           value={memoryDate}
           onChange={(e) => setMemoryDate(e.target.value)}
-          className="w-full rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
+          className="block w-full min-w-0 max-w-full appearance-none rounded-2xl border border-paper/15 bg-canvas px-4 py-3 text-base text-paper outline-none focus:border-accent"
         />
       </div>
 

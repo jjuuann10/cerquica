@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 import { EnviarClient } from "./EnviarClient";
@@ -193,5 +193,60 @@ describe("EnviarClient", () => {
       expect(screen.queryByRole("dialog", { name: /Editar recuerdo/i })).not.toBeInTheDocument();
     });
     expect(screen.getByText("Nevando fuerte")).toBeInTheDocument();
+  });
+
+  it("caps hugs to latest 3, shows only latest 3 memories inline, and searches all memories inside the Ver más modal", async () => {
+    const fourMemories: MemoryRecord[] = [
+      { ...MEMORIES[0], id: "m1", caption: "Foto Uno", location: "Cracovia", createdAt: "2026-12-25T11:00:00Z" },
+      { ...MEMORIES[0], id: "m2", caption: "Foto Dos", location: "Cracovia", createdAt: "2026-12-24T11:00:00Z" },
+      { ...MEMORIES[0], id: "m3", caption: "Foto Tres", location: "Viena", createdAt: "2026-12-23T11:00:00Z" },
+      { ...MEMORIES[0], id: "m4", caption: "Recuerdo antiguo Praga", location: "Praga", createdAt: "2026-11-10T11:00:00Z" },
+    ];
+    const fiveHugs = [
+      { id: "r1", kind: "miss_you", fromMember: "Mamá", memoryId: "m1", createdAt: "2026-12-25T11:10:00Z" },
+      { id: "r2", kind: "miss_you", fromMember: "Papá", memoryId: "m1", createdAt: "2026-12-25T11:09:00Z" },
+      { id: "r3", kind: "miss_you", fromMember: "Andrés", memoryId: "m1", createdAt: "2026-12-25T11:08:00Z" },
+      { id: "r4", kind: "miss_you", fromMember: "Gabriel", memoryId: "m1", createdAt: "2026-12-25T11:07:00Z" },
+      { id: "r5", kind: "miss_you", fromMember: "Abuela", memoryId: "m1", createdAt: "2026-12-25T11:06:00Z" },
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/sender/settings")) {
+        return new Response(JSON.stringify({ settings: makeSettings(), pairCode: "PAIR123" }), { status: 200 });
+      }
+      if (url.includes("/api/sender/memories")) {
+        return new Response(JSON.stringify({ memories: fourMemories }), { status: 200 });
+      }
+      if (url.includes("/api/sender/reactions")) {
+        return new Response(JSON.stringify({ reactions: fiveHugs }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<EnviarClient r2PublicUrl="/api/media" vapidPublicKey="" />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Marco$/i }));
+
+    // Only latest 3 hugs shown (Mamá, Papá, Andrés — NOT Gabriel or Abuela)
+    expect(await screen.findByText(/Mamá te extraña ❤️/i)).toBeInTheDocument();
+    expect(screen.getByText(/Papá te extraña ❤️/i)).toBeInTheDocument();
+    expect(screen.getByText(/Andrés te extraña ❤️/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Gabriel te extraña ❤️/i)).not.toBeInTheDocument();
+
+    // Only latest 3 memories inline (4th is hidden behind "Ver más")
+    expect(screen.getByText("Foto Uno")).toBeInTheDocument();
+    expect(screen.queryByText("Recuerdo antiguo Praga")).not.toBeInTheDocument();
+
+    // Open "Ver más" overlay modal and filter by location/date/text
+    fireEvent.click(screen.getByRole("button", { name: /Ver más \(4 recuerdos\)/i }));
+    const allDialog = await screen.findByRole("dialog", { name: /Todos los recuerdos/i });
+    expect(allDialog).toBeInTheDocument();
+    expect(screen.getByText("Recuerdo antiguo Praga")).toBeInTheDocument();
+
+    const searchInput = within(allDialog).getByLabelText(/Buscar recuerdos/i);
+    fireEvent.change(searchInput, { target: { value: "noviembre" } });
+    expect(within(allDialog).getByText("Recuerdo antiguo Praga")).toBeInTheDocument();
+    expect(within(allDialog).queryByText("Foto Tres")).not.toBeInTheDocument();
   });
 });
