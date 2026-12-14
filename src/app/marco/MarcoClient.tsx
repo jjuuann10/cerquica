@@ -400,14 +400,13 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     touchStartRef.current = { x: t.clientX, y: t.clientY };
   };
 
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+  const handleGestureEnd = (endX: number, endY: number) => {
     const start = touchStartRef.current;
-    const t = e.changedTouches[0];
     touchStartRef.current = null;
-    if (!start || !t) return;
+    if (!start) return;
 
-    const dx = t.clientX - start.x;
-    const dy = start.y - t.clientY; // positive = swipe up
+    const dx = endX - start.x;
+    const dy = start.y - endY; // positive = swipe up
 
     if (dy >= SWIPE_UP_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
       openMenu();
@@ -436,6 +435,22 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
         }
       }
     }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.changedTouches[0];
+    if (!t) return;
+    handleGestureEnd(t.clientX, t.clientY);
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    touchStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    handleGestureEnd(e.clientX, e.clientY);
   };
 
   const handleManualPair = async (e: React.FormEvent) => {
@@ -531,6 +546,8 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       data-testid="frame-stage"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
+      onMouseDown={handleMouseDown}
+      onMouseUp={handleMouseUp}
       className="relative h-dvh w-screen overflow-hidden bg-canvas select-none"
     >
       {frameState.mode === "empty" || !currentItem ? (

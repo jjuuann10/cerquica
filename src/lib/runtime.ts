@@ -1,5 +1,6 @@
 import { createDb } from "@/db";
 import { createDbRepository, type CerquicaRepository } from "@/db/repository";
+import { getDevDemoStore, isLocalDemoEnabled } from "./dev-demo";
 import { getServerEnv } from "./env";
 import { createR2Service, type R2Service } from "./r2";
 import { geocodeCity, type GeocodeResult } from "./weather";
@@ -27,6 +28,14 @@ export function getRuntime(): RuntimeServices {
       repo: testOverride.repo,
       r2: testOverride.r2,
       geocode: testOverride.geocode ?? geocodeCity,
+    };
+  }
+  if (isLocalDemoEnabled()) {
+    const demo = getDevDemoStore();
+    return {
+      repo: testOverride?.repo ?? demo.repo,
+      r2: testOverride?.r2 ?? demo.r2,
+      geocode: testOverride?.geocode ?? geocodeCity,
     };
   }
   if (!cachedRuntime) {
