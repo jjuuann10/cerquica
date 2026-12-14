@@ -47,8 +47,8 @@ export async function POST(request: Request) {
   }
 
   const { repo } = getRuntime();
-  const existingCount = await repo.countUsers();
-  if (existingCount > 0) {
+  const existingAdmin = await repo.getInstanceAdmin();
+  if (existingAdmin) {
     return NextResponse.json({ error: "La cuenta de administrador ya fue creada" }, { status: 409 });
   }
 
@@ -56,6 +56,11 @@ export async function POST(request: Request) {
   const validSetup = await constantTimeEquals(parsed.data.setupPassword, env.SENDER_PASSWORD);
   if (!validSetup) {
     return NextResponse.json({ error: "Clave de instalación (SENDER_PASSWORD) incorrecta" }, { status: 401 });
+  }
+
+  const existingUsername = await repo.getUserByUsername(parsed.data.username);
+  if (existingUsername) {
+    return NextResponse.json({ error: "Ese nombre de usuario ya está en uso" }, { status: 409 });
   }
 
   clearAuthRateLimit(limitKey);

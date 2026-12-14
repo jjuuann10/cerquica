@@ -512,4 +512,44 @@ describe("lightweight accounts, shared Homes (N:M), invites, RBAC, BYO-R2 & per-
     );
     expect(kickRes.status).toBe(200);
   });
+
+  it("keeps bootstrap open for instanceAdmin even if an invited member signed up before founder setup", async () => {
+    const defFrame = await repo.getDefaultFrame();
+    expect(defFrame.inviteCode).toBeTruthy();
+
+    const guestJoin = await acceptInvitePost(
+      new Request(`http://localhost/api/invites/${defFrame.inviteCode}/accept`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "signup",
+          displayName: "Carlos",
+          username: "carlos",
+          password: "clave-carlos-123",
+        }),
+      }),
+      { params: Promise.resolve({ code: defFrame.inviteCode! }) }
+    );
+    expect(guestJoin.status).toBe(201);
+
+    const status = await bootstrapStatusGet();
+    expect(await status.json()).toMatchObject({ needsBootstrap: true, userCount: 1 });
+
+    const founderBoot = await bootstrapPost(
+      new Request("http://localhost/api/auth/bootstrap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: "Juan",
+          username: "juan",
+          password: "clave-juan-123",
+          setupPassword: "founder-secret-pass",
+        }),
+      })
+    );
+    expect(founderBoot.status).toBe(201);
+
+    const statusAfter = await bootstrapStatusGet();
+    expect(await statusAfter.json()).toMatchObject({ needsBootstrap: false, userCount: 2 });
+  });
 });

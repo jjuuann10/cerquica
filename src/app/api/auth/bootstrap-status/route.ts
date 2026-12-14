@@ -3,9 +3,9 @@ import { getRuntime } from "@/lib/runtime";
 
 export async function GET() {
   const { repo } = getRuntime();
-  const userCount = await repo.countUsers();
+  const [admin, userCount] = await Promise.all([repo.getInstanceAdmin(), repo.countUsers()]);
   return NextResponse.json(
-    { needsBootstrap: userCount === 0, userCount },
+    { needsBootstrap: !admin, userCount },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
