@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender, resolveSenderFrameId } from "@/lib/auth";
+import { DEFAULT_FRAME_ID } from "@/db/schema";
+import {
+  getSessionSecret,
+  requireFrameAccess,
+  resolveSenderAuth,
+  resolveSenderFrameId,
+} from "@/lib/auth";
+import { resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const createMemorySchema = z
@@ -35,26 +42,38 @@ const createMemorySchema = z
   );
 
 export async function GET(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { repo } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
   const url = new URL(request.url);
   if (url.searchParams.get("all") === "1") {
+    if (auth.userId) {
+      const userFrames = await repo.listFramesForUser(auth.userId);
+      const allowedIds = new Set(userFrames.filter((f) => f.role === "owner").map((f) => f.id));
+      const all = await repo.listAllMemories();
+      return NextResponse.json({
+        memories: all.filter((m) => allowedIds.has(m.frameId ?? DEFAULT_FRAME_ID)),
+      });
+    }
     const memories = await repo.listAllMemories();
     return NextResponse.json({ memories });
   }
 
-  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  const frameIdOrError = await resolveSenderFrameId(request, repo, auth);
   if (frameIdOrError instanceof NextResponse) return frameIdOrError;
+
+  const access = await requireFrameAccess(repo, auth, frameIdOrError, "member");
+  if (access instanceof NextResponse) return access;
 
   const memories = await repo.listMemories(frameIdOrError);
   return NextResponse.json({ memories });
 }
 
 export async function POST(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
+  const { repo, r2, geocode } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -68,23 +87,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
-  const { repo, r2, geocode } = getRuntime();
-
   let targetFrameIds: string[];
   if (parsed.data.frameIds && parsed.data.frameIds.length > 0) {
     targetFrameIds = Array.from(new Set(parsed.data.frameIds));
   } else if (parsed.data.frameId) {
     targetFrameIds = [parsed.data.frameId];
   } else {
-    const urlFrameId = await resolveSenderFrameId(request, repo);
+    const urlFrameId = await resolveSenderFrameId(request, repo, auth);
     if (urlFrameId instanceof NextResponse) return urlFrameId;
     targetFrameIds = [urlFrameId];
   }
 
-  // Verify every target frame exists
+  // Verify every target frame exists AND caller is a member
   const resolvedFrames = await Promise.all(targetFrameIds.map((id) => repo.getFrameById(id)));
   if (resolvedFrames.some((f) => !f)) {
     return NextResponse.json({ error: "Uno de los marcos de destino no existe" }, { status: 404 });
+  }
+  for (const frameId of targetFrameIds) {
+    const access = await requireFrameAccess(repo, auth, frameId, "member");
+    if (access instanceof NextResponse) return access;
   }
 
   let locationLat = parsed.data.locationLat ?? null;
@@ -103,6 +124,8 @@ export async function POST(request: Request) {
   }
 
   const { memories, syncVersions } = await repo.createMemoriesForFrames(targetFrameIds, {
+    authorUserId: auth.userId,
+    authorName: auth.user?.displayName ?? null,
     type: parsed.data.type,
     caption: parsed.data.caption || null,
     location: parsed.data.location || null,
@@ -119,10 +142,13 @@ export async function POST(request: Request) {
     ...(parsed.data.createdAt ? { createdAt: new Date(parsed.data.createdAt).toISOString() } : {}),
   });
 
+  const secret = getSessionSecret();
   await Promise.all(
-    syncVersions.map((sv, idx) =>
-      publishSyncBestEffort(r2, sv.syncVersion, memories[idx]?.id ?? null, { frameId: sv.frameId })
-    )
+    syncVersions.map((sv, idx) => {
+      const frame = resolvedFrames[idx];
+      const frameR2 = resolveR2ForFrame(frame, r2, secret).r2;
+      return publishSyncBestEffort(frameR2, sv.syncVersion, memories[idx]?.id ?? null, { frameId: sv.frameId });
+    })
   );
 
   return NextResponse.json(

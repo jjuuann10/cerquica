@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender } from "@/lib/auth";
+import { DEFAULT_FRAME_ID } from "@/db/schema";
+import { getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
+import { resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const uuidSchema = z.string().uuid();
@@ -27,13 +29,14 @@ const updateMemorySchema = z
   );
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) {
     return NextResponse.json({ error: "Identificador de recuerdo inválido" }, { status: 400 });
   }
+
+  const { repo, r2, geocode } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -47,10 +50,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
-  const { repo, r2, geocode } = getRuntime();
   const existing = await repo.getMemoryById(id);
   if (!existing) {
     return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
+  }
+
+  const frameId = existing.frameId ?? DEFAULT_FRAME_ID;
+  const access = await requireFrameAccess(repo, auth, frameId, "member");
+  if (access instanceof NextResponse) return access;
+
+  if (access.role !== "owner" && existing.authorUserId !== auth.userId) {
+    return NextResponse.json({ error: "Solo puedes editar tus propios recuerdos" }, { status: 403 });
   }
 
   if (existing.type !== "note" && parsed.data.caption && parsed.data.caption.length > 280) {
@@ -92,25 +102,43 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   if (res.syncVersion !== undefined) {
-    await publishSyncBestEffort(r2, res.syncVersion, res.memory.id, { frameId: res.memory.frameId });
+    const frame = await repo.getFrameById(frameId);
+    const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+    await publishSyncBestEffort(frameR2, res.syncVersion, res.memory.id, { frameId });
   }
   return NextResponse.json({ memory: res.memory });
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { id } = await context.params;
   if (!uuidSchema.safeParse(id).success) {
     return NextResponse.json({ error: "Identificador de recuerdo inválido" }, { status: 400 });
   }
 
   const { repo, r2 } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const existing = await repo.getMemoryById(id);
+  if (!existing) {
+    return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
+  }
+
+  const frameId = existing.frameId ?? DEFAULT_FRAME_ID;
+  const access = await requireFrameAccess(repo, auth, frameId, "member");
+  if (access instanceof NextResponse) return access;
+
+  if (access.role !== "owner" && existing.authorUserId !== auth.userId) {
+    return NextResponse.json({ error: "Solo puedes borrar tus propios recuerdos" }, { status: 403 });
+  }
+
   const { deleted, syncVersion } = await repo.deleteMemory(id);
   if (!deleted) {
     return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
   }
+
+  const frame = await repo.getFrameById(frameId);
+  const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
 
   const candidateKeys = [deleted.mediaKey, deleted.thumbKey].filter((k): k is string => Boolean(k));
   const orphanKeys: string[] = [];
@@ -122,14 +150,14 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
   if (orphanKeys.length > 0) {
     try {
-      await r2.deleteKeys(orphanKeys);
+      await frameR2.deleteKeys(orphanKeys);
     } catch (err) {
       console.warn("[cerquica] R2 deleteKeys threw unexpectedly:", err);
     }
   }
 
   if (syncVersion !== undefined) {
-    await publishSyncBestEffort(r2, syncVersion, null, { frameId: deleted.frameId });
+    await publishSyncBestEffort(frameR2, syncVersion, null, { frameId });
   }
   return NextResponse.json({ ok: true });
 }

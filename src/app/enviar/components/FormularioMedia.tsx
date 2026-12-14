@@ -17,6 +17,7 @@ import { SelectorUbicacion } from "./SelectorUbicacion";
 export interface DestinationFrameOption {
   id: string;
   name: string;
+  storageGroup?: string;
 }
 
 interface FormularioMediaProps {
@@ -284,80 +285,103 @@ export function FormularioMedia({
 
         updateItem(item.localId, { progress: 15 });
 
-        const signRes = await fetch("/api/sender/upload-url", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: item.kind,
-            mimeType,
-            sizeBytes: mediaBlob.size,
-            includeThumb: Boolean(thumbBlob),
-          }),
-        });
-        if (!signRes.ok) {
-          const errData = (await signRes.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errData.error ?? "No se pudo preparar la subida");
-        }
-        const signed = (await signRes.json()) as {
-          uploadUrl: string;
-          key: string;
-          cacheControl?: string;
-          thumbUploadUrl?: string;
-          thumbKey?: string;
-        };
-
-        await uploadBlobWithProgress(
-          signed.uploadUrl,
-          mediaBlob,
-          mimeType,
-          (pct) => {
-            updateItem(item.localId, { progress: 15 + Math.round(pct * 0.7) });
-          },
-          signed.cacheControl
-        );
-
-        if (thumbBlob && signed.thumbUploadUrl) {
-          await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {}, signed.cacheControl);
+        // Group target frames by R2 storageGroup so frames sharing a bucket deduplicate 1 upload,
+        // while frames with distinct BYO-R2 buckets each receive their own upload.
+        const groups = new Map<string, string[]>();
+        if (frameIdsToUse.length === 0) {
+          groups.set("instance", []);
+        } else {
+          for (const fid of frameIdsToUse) {
+            const groupKey = frames.find((f) => f.id === fid)?.storageGroup ?? "instance";
+            const list = groups.get(groupKey) ?? [];
+            list.push(fid);
+            groups.set(groupKey, list);
+          }
         }
 
-        updateItem(item.localId, { progress: 92 });
-
+        const groupEntries = Array.from(groups.values());
         const createdAtIso = dateInputToIso(item.memoryDate);
-        const createRes = await fetch("/api/sender/memories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ...(frameIdsToUse.length > 0 ? { frameIds: frameIdsToUse } : {}),
-            type: item.kind,
-            caption: item.caption.trim() || null,
-            location: item.location.trim() || null,
-            locationLat: item.locationLat,
-            locationLon: item.locationLon,
-            mediaKey: signed.key,
-            thumbKey: signed.thumbKey ?? null,
-            mimeType,
-            width,
-            height,
-            durationSec,
-            sizeBytes: mediaBlob.size,
-            ...(createdAtIso ? { createdAt: createdAtIso } : {}),
-          }),
-        });
-        if (!createRes.ok) {
-          const errData = (await createRes.json().catch(() => ({}))) as { error?: string };
-          throw new Error(errData.error ?? "No se pudo guardar el recuerdo");
-        }
 
-        const payload = (await createRes.json()) as {
-          memory: MemoryRecord;
-          memories?: MemoryRecord[];
-        };
-        const createdList = payload.memories ?? [payload.memory];
-        const forActive = activeFrameId
-          ? createdList.find((m) => (m.frameId ?? activeFrameId) === activeFrameId)
-          : createdList[0];
-        if (forActive) {
-          onCreated(forActive);
+        for (let gIdx = 0; gIdx < groupEntries.length; gIdx++) {
+          const groupFrameIds = groupEntries[gIdx];
+          const primaryFrameId = groupFrameIds[0];
+
+          const signRes = await fetch("/api/sender/upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...(primaryFrameId ? { frameId: primaryFrameId } : {}),
+              kind: item.kind,
+              mimeType,
+              sizeBytes: mediaBlob.size,
+              includeThumb: Boolean(thumbBlob),
+            }),
+          });
+          if (!signRes.ok) {
+            const errData = (await signRes.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errData.error ?? "No se pudo preparar la subida");
+          }
+          const signed = (await signRes.json()) as {
+            uploadUrl: string;
+            key: string;
+            cacheControl?: string;
+            thumbUploadUrl?: string;
+            thumbKey?: string;
+          };
+
+          const basePct = 15 + Math.round((gIdx / groupEntries.length) * 70);
+          const spanPct = Math.round(70 / groupEntries.length);
+
+          await uploadBlobWithProgress(
+            signed.uploadUrl,
+            mediaBlob,
+            mimeType,
+            (pct) => {
+              updateItem(item.localId, { progress: basePct + Math.round((pct / 100) * spanPct) });
+            },
+            signed.cacheControl
+          );
+
+          if (thumbBlob && signed.thumbUploadUrl) {
+            await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {}, signed.cacheControl);
+          }
+
+          const createRes = await fetch("/api/sender/memories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...(groupFrameIds.length > 0 ? { frameIds: groupFrameIds } : {}),
+              type: item.kind,
+              caption: item.caption.trim() || null,
+              location: item.location.trim() || null,
+              locationLat: item.locationLat,
+              locationLon: item.locationLon,
+              mediaKey: signed.key,
+              thumbKey: signed.thumbKey ?? null,
+              mimeType,
+              width,
+              height,
+              durationSec,
+              sizeBytes: mediaBlob.size,
+              ...(createdAtIso ? { createdAt: createdAtIso } : {}),
+            }),
+          });
+          if (!createRes.ok) {
+            const errData = (await createRes.json().catch(() => ({}))) as { error?: string };
+            throw new Error(errData.error ?? "No se pudo guardar el recuerdo");
+          }
+
+          const payload = (await createRes.json()) as {
+            memory: MemoryRecord;
+            memories?: MemoryRecord[];
+          };
+          const createdList = payload.memories ?? [payload.memory];
+          const forActive = activeFrameId
+            ? createdList.find((m) => (m.frameId ?? activeFrameId) === activeFrameId)
+            : createdList[0];
+          if (forActive) {
+            onCreated(forActive);
+          }
         }
 
         updateItem(item.localId, { status: "done", progress: 100 });

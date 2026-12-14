@@ -10,18 +10,50 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
 export const DEFAULT_FRAME_ID = "00000000-0000-4000-8000-000000000001";
 
+export const users = pgTable("users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  username: text("username").notNull().unique(),
+  displayName: text("display_name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  isInstanceAdmin: boolean("is_instance_admin").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const frames = pgTable("frames", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull().default("Familia"),
   pairCode: text("pair_code").notNull().unique(),
+  inviteCode: text("invite_code").unique(),
+  r2ConfigEnc: text("r2_config_enc"),
   isDefault: boolean("is_default").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const homeMembers = pgTable(
+  "home_members",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    frameId: uuid("frame_id")
+      .notNull()
+      .references(() => frames.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<"owner" | "member">().notNull().default("member"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("idx_home_members_frame_user").on(table.frameId, table.userId),
+    index("idx_home_members_user").on(table.userId),
+    check("home_members_role_check", sql`${table.role} IN ('owner', 'member')`),
+  ]
+);
 
 export const memories = pgTable(
   "memories",
@@ -31,6 +63,8 @@ export const memories = pgTable(
       .notNull()
       .default(DEFAULT_FRAME_ID)
       .references(() => frames.id, { onDelete: "cascade" }),
+    authorUserId: uuid("author_user_id").references(() => users.id, { onDelete: "set null" }),
+    authorName: text("author_name"),
     type: text("type").$type<"photo" | "video" | "note">().notNull(),
     caption: text("caption"),
     location: text("location"),
@@ -121,6 +155,7 @@ export const frameSettings = pgTable(
 
 export const pushSubscriptions = pgTable("push_subscriptions", {
   id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
   endpoint: text("endpoint").notNull().unique(),
   p256dh: text("p256dh").notNull(),
   auth: text("auth").notNull(),

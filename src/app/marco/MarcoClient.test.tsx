@@ -367,4 +367,50 @@ describe("MarcoClient", () => {
     });
     expect(reactionPayloads[1]).toMatchObject({ kind: "miss_you", fromMember: "Papá" });
   });
+
+  it("attributes multiple authors in gift inbox headline and signs postcards with the memory author", async () => {
+    const m1 = makeMemory("1", {
+      type: "note",
+      caption: "¡Hola desde Sevilla!",
+      mediaKey: null,
+      thumbKey: null,
+      mimeType: null,
+      authorName: "Marta",
+      seenAt: null,
+      createdAt: "2026-12-25T10:00:00Z",
+    });
+    const m2 = makeMemory("2", {
+      caption: "Nieve en el parque",
+      authorName: "Juan",
+      seenAt: null,
+      createdAt: "2026-12-25T10:05:00Z",
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(
+          JSON.stringify({ settings: makeSettings({ senderName: "Juan" }), memories: [m2, m1], unreadQueue: [m1, m2] }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/frame/seen")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { memoryId: string };
+        return new Response(
+          JSON.stringify({ memory: { ...(body.memoryId === "1" ? m1 : m2), seenAt: "2026-12-25T11:00:00Z" } }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ weather: null }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MarcoClient r2PublicUrl="/api/media" />);
+
+    expect(await screen.findByText(/Marta y Juan os han mandado algo/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Abrir regalo/i }));
+    expect(await screen.findByText(/¡Hola desde Sevilla!/i)).toBeInTheDocument();
+    expect(screen.getByText(/— Marta/i)).toBeInTheDocument();
+    expect(screen.getByText(/Regalo de Marta/i)).toBeInTheDocument();
+  });
 });

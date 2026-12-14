@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { CerquicaRepository } from "@/db/repository";
+import type { CerquicaRepository, HomeRole, UserRecord } from "@/db/repository";
 import { getServerEnv } from "./env";
 
 export const SENDER_COOKIE = "cerquica_sender";
@@ -57,12 +57,14 @@ export async function signSessionToken(
   secret: string,
   ttlSeconds: number,
   nowSec: number = Math.floor(Date.now() / 1000),
-  frameId?: string
+  frameId?: string,
+  userId?: string
 ): Promise<string> {
   const payload = JSON.stringify({
     role,
     exp: nowSec + ttlSeconds,
     ...(frameId ? { frameId } : {}),
+    ...(userId ? { userId } : {}),
   });
   const encodedPayload = toBase64Url(encoder.encode(payload));
   const key = await importHmacKey(secret);
@@ -75,7 +77,7 @@ export async function verifySessionToken(
   expectedRoles: SessionRole[],
   secret: string,
   nowSec: number = Math.floor(Date.now() / 1000)
-): Promise<{ role: SessionRole; frameId?: string } | null> {
+): Promise<{ role: SessionRole; frameId?: string; userId?: string } | null> {
   if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
@@ -94,6 +96,7 @@ export async function verifySessionToken(
       role?: unknown;
       exp?: unknown;
       frameId?: unknown;
+      userId?: unknown;
     };
     if (
       (parsed.role !== "sender" && parsed.role !== "frame") ||
@@ -105,7 +108,13 @@ export async function verifySessionToken(
     if (!expectedRoles.includes(parsed.role)) return null;
     const frameId =
       typeof parsed.frameId === "string" && UUID_REGEX.test(parsed.frameId) ? parsed.frameId : undefined;
-    return { role: parsed.role, ...(frameId ? { frameId } : {}) };
+    const userId =
+      typeof parsed.userId === "string" && UUID_REGEX.test(parsed.userId) ? parsed.userId : undefined;
+    return {
+      role: parsed.role,
+      ...(frameId ? { frameId } : {}),
+      ...(userId ? { userId } : {}),
+    };
   } catch {
     return null;
   }
@@ -146,8 +155,14 @@ export function attachSessionCookie(
   });
 }
 
-function getSessionSecret(): string {
+export function getSessionSecret(): string {
   return process.env.SESSION_SECRET?.trim() || getServerEnv().SESSION_SECRET;
+}
+
+export interface SenderAuthContext {
+  userId: string | null;
+  user: UserRecord | null;
+  isInstanceAdmin: boolean;
 }
 
 export async function requireSender(request: Request): Promise<NextResponse | null> {
@@ -156,6 +171,51 @@ export async function requireSender(request: Request): Promise<NextResponse | nu
   const session = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   return null;
+}
+
+export async function resolveSenderAuth(
+  request: Request,
+  repo: CerquicaRepository
+): Promise<SenderAuthContext | NextResponse> {
+  const secret = getSessionSecret();
+  const cookies = parseCookies(request.headers.get("cookie"));
+  const session = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);
+  if (!session) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
+  if (session.userId) {
+    const user = await repo.getUserById(session.userId);
+    if (!user) {
+      return NextResponse.json({ error: "Sesión no válida" }, { status: 401 });
+    }
+    return { userId: user.id, user, isInstanceAdmin: user.isInstanceAdmin };
+  }
+  // Backward compatibility: legacy sender cookie without userId binds to instanceAdmin if bootstrapped
+  const admin = await repo.getInstanceAdmin();
+  if (admin) {
+    return { userId: admin.id, user: admin, isInstanceAdmin: true };
+  }
+  return { userId: null, user: null, isInstanceAdmin: true };
+}
+
+export async function requireFrameAccess(
+  repo: CerquicaRepository,
+  auth: SenderAuthContext,
+  frameId: string,
+  requiredRole: HomeRole = "member"
+): Promise<{ role: HomeRole } | NextResponse> {
+  if (!auth.userId) {
+    // Legacy pre-bootstrap session has owner access to all frames
+    return { role: "owner" };
+  }
+  const membership = await repo.getMembership(frameId, auth.userId);
+  if (!membership) {
+    return NextResponse.json({ error: "No tienes acceso a este marco" }, { status: 403 });
+  }
+  if (requiredRole === "owner" && membership.role !== "owner") {
+    return NextResponse.json({ error: "Solo el creador del marco puede realizar esta acción" }, { status: 403 });
+  }
+  return { role: membership.role };
 }
 
 export async function requireFrameOrSender(request: Request): Promise<NextResponse | null> {
@@ -171,7 +231,7 @@ export async function requireFrameOrSender(request: Request): Promise<NextRespon
 export async function resolveFrameAuth(
   request: Request,
   repo: CerquicaRepository
-): Promise<{ role: SessionRole; frameId: string } | NextResponse> {
+): Promise<{ role: SessionRole; frameId: string; userId?: string } | NextResponse> {
   const secret = getSessionSecret();
   const cookies = parseCookies(request.headers.get("cookie"));
 
@@ -184,6 +244,7 @@ export async function resolveFrameAuth(
   const senderSession = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);
   if (senderSession) {
     const requestedFrameId = new URL(request.url).searchParams.get("frameId")?.trim() || null;
+    let targetFrameId: string;
     if (requestedFrameId) {
       if (!UUID_REGEX.test(requestedFrameId)) {
         return NextResponse.json({ error: "Identificador de marco inválido" }, { status: 400 });
@@ -192,10 +253,21 @@ export async function resolveFrameAuth(
       if (!frame) {
         return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
       }
-      return { role: "sender", frameId: frame.id };
+      targetFrameId = frame.id;
+    } else if (senderSession.userId) {
+      const userFrames = await repo.listFramesForUser(senderSession.userId);
+      targetFrameId = userFrames[0]?.id ?? (await repo.getDefaultFrame()).id;
+    } else {
+      targetFrameId = (await repo.getDefaultFrame()).id;
     }
-    const def = await repo.getDefaultFrame();
-    return { role: "sender", frameId: def.id };
+
+    if (senderSession.userId) {
+      const membership = await repo.getMembership(targetFrameId, senderSession.userId);
+      if (!membership) {
+        return NextResponse.json({ error: "No tienes acceso a este marco" }, { status: 403 });
+      }
+    }
+    return { role: "sender", frameId: targetFrameId, ...(senderSession.userId ? { userId: senderSession.userId } : {}) };
   }
 
   return NextResponse.json({ error: "Marco sin vincular" }, { status: 401 });
@@ -203,10 +275,15 @@ export async function resolveFrameAuth(
 
 export async function resolveSenderFrameId(
   request: Request,
-  repo: CerquicaRepository
+  repo: CerquicaRepository,
+  auth?: SenderAuthContext
 ): Promise<string | NextResponse> {
   const requestedFrameId = new URL(request.url).searchParams.get("frameId")?.trim() || null;
   if (!requestedFrameId) {
+    if (auth?.userId) {
+      const userFrames = await repo.listFramesForUser(auth.userId);
+      if (userFrames[0]) return userFrames[0].id;
+    }
     const def = await repo.getDefaultFrame();
     return def.id;
   }

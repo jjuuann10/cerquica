@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
-import { requireSender, resolveSenderFrameId } from "@/lib/auth";
+import { requireFrameAccess, resolveSenderAuth, resolveSenderFrameId } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 export async function GET(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { repo } = getRuntime();
-  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const frameIdOrError = await resolveSenderFrameId(request, repo, auth);
   if (frameIdOrError instanceof NextResponse) return frameIdOrError;
+
+  const access = await requireFrameAccess(repo, auth, frameIdOrError, "member");
+  if (access instanceof NextResponse) return access;
 
   const reactions = await repo.listRecentReactions(25, frameIdOrError);
   return NextResponse.json({ reactions });

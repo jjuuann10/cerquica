@@ -1,26 +1,53 @@
 import { NextResponse } from "next/server";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
-import { requireSender, resolveSenderFrameId } from "@/lib/auth";
+import {
+  getSessionSecret,
+  requireFrameAccess,
+  resolveSenderAuth,
+  resolveSenderFrameId,
+} from "@/lib/auth";
+import { resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime } from "@/lib/runtime";
 
 const R2_FREE_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
 export async function GET(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { repo, r2 } = getRuntime();
-  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const frameIdOrError = await resolveSenderFrameId(request, repo, auth);
   if (frameIdOrError instanceof NextResponse) return frameIdOrError;
 
+  const access = await requireFrameAccess(repo, auth, frameIdOrError, "owner");
+  if (access instanceof NextResponse) return access;
+
+  const activeFrame = await repo.getFrameById(frameIdOrError);
+  if (!activeFrame) {
+    return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
+  }
+
+  const secret = getSessionSecret();
+  const activeR2Info = resolveR2ForFrame(activeFrame, r2, secret);
+
   const [frames, allMemories, r2Objects] = await Promise.all([
-    repo.listFrames(),
+    auth.userId
+      ? repo.listFramesForUser(auth.userId).then((list) => list.filter((f) => f.role === "owner"))
+      : repo.listFrames(),
     repo.listAllMemories(),
-    r2.listObjects ? r2.listObjects() : Promise.resolve([]),
+    activeR2Info.r2.listObjects ? activeR2Info.r2.listObjects() : Promise.resolve([]),
   ]);
+
+  const sameStorageFrameIds = new Set(
+    frames
+      .filter((f) => resolveR2ForFrame(f, r2, secret).storageGroup === activeR2Info.storageGroup)
+      .map((f) => f.id)
+  );
+  sameStorageFrameIds.add(frameIdOrError);
 
   const frameNameById = new Map(frames.map((f) => [f.id, f.name]));
   const objectSizeByKey = new Map(r2Objects.map((o) => [o.key, o.sizeBytes]));
+  const scopedMemories = allMemories.filter((m) => sameStorageFrameIds.has(m.frameId ?? DEFAULT_FRAME_ID));
 
   const mediaObjects = r2Objects.filter((o) => o.key.startsWith("media/") || o.key.startsWith("thumbs/"));
   let totalBytes = 0;
@@ -28,7 +55,7 @@ export async function GET(request: Request) {
     totalBytes = mediaObjects.reduce((sum, o) => sum + o.sizeBytes, 0);
   } else {
     const seenKeys = new Set<string>();
-    for (const m of allMemories) {
+    for (const m of scopedMemories) {
       if (!m.mediaKey || seenKeys.has(m.mediaKey)) continue;
       seenKeys.add(m.mediaKey);
       totalBytes += m.sizeBytes ?? 0;
@@ -37,7 +64,7 @@ export async function GET(request: Request) {
 
   const seenFrameKeys = new Set<string>();
   let frameBytes = 0;
-  for (const m of allMemories) {
+  for (const m of scopedMemories) {
     if ((m.frameId ?? DEFAULT_FRAME_ID) !== frameIdOrError || !m.mediaKey) continue;
     if (seenFrameKeys.has(m.mediaKey)) continue;
     seenFrameKeys.add(m.mediaKey);
@@ -48,14 +75,14 @@ export async function GET(request: Request) {
     }
   }
 
-  const heavyMemories = allMemories
+  const heavyMemories = scopedMemories
     .filter((m) => m.type === "photo" || m.type === "video")
     .map((m) => {
       const sizeBytes = (m.mediaKey ? objectSizeByKey.get(m.mediaKey) : undefined) ?? m.sizeBytes ?? 0;
       return {
         id: m.id,
         frameId: m.frameId ?? DEFAULT_FRAME_ID,
-        frameName: frameNameById.get(m.frameId ?? DEFAULT_FRAME_ID) ?? "Casa",
+        frameName: frameNameById.get(m.frameId ?? DEFAULT_FRAME_ID) ?? activeFrame.name,
         type: m.type,
         caption: m.caption,
         location: m.location,
@@ -79,6 +106,8 @@ export async function GET(request: Request) {
     quotaBytes: R2_FREE_QUOTA_BYTES,
     frameBytes,
     objectCount: mediaObjects.length,
+    hasCustomR2: activeR2Info.hasCustomR2,
+    bucketLabel: activeR2Info.bucketLabel,
     heavyMemories,
   });
 }

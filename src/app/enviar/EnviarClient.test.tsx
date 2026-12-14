@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 import { EnviarClient } from "./EnviarClient";
@@ -50,6 +50,8 @@ const MEMORIES: MemoryRecord[] = [
     forMorning: false,
     seenAt: null,
     createdAt: "2026-12-25T10:00:00Z",
+    authorUserId: "user-admin",
+    authorName: "Alex",
   },
 ];
 
@@ -77,9 +79,6 @@ describe("EnviarClient", () => {
       if (url.includes("/api/sender/memories")) {
         return new Response(JSON.stringify({ memories: [] }), { status: 200 });
       }
-      if (url.includes("/api/sender/reactions")) {
-        return new Response(JSON.stringify({ reactions: [] }), { status: 200 });
-      }
       return new Response(JSON.stringify({ results: [] }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -99,7 +98,7 @@ describe("EnviarClient", () => {
     expect(screen.getByText("PAIR123")).toBeInTheDocument();
   });
 
-  it("renders 3 tabs, sends a note, and shows history & reactions in Marco tab", async () => {
+  it("renders 3 tabs, sends a note, opens compact Marco hub with Ver marco inside card (no hugs), and edits memory in Recuerdos enviados", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/api/sender/settings")) {
@@ -125,6 +124,8 @@ describe("EnviarClient", () => {
               forMorning: Boolean(body.forMorning),
               seenAt: null,
               createdAt: "2026-12-25T12:00:00Z",
+              authorUserId: "user-admin",
+              authorName: "Alex",
             },
             syncVersion: 4,
           }),
@@ -148,23 +149,17 @@ describe("EnviarClient", () => {
       if (url.includes("/api/sender/memories")) {
         return new Response(JSON.stringify({ memories: MEMORIES }), { status: 200 });
       }
-      if (url.includes("/api/sender/reactions")) {
-        return new Response(
-          JSON.stringify({
-            reactions: [{ id: "r1", kind: "miss_you", fromMember: "Mamá", memoryId: "m1", createdAt: "2026-12-25T11:10:00Z" }],
-          }),
-          { status: 200 }
-        );
-      }
       return new Response(JSON.stringify({ results: [] }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<EnviarClient r2PublicUrl="https://cdn.example.com" vapidPublicKey="" />);
 
+    // Clean top header has NO "Ver marco" link while on Upload tab
     expect(await screen.findByRole("button", { name: /^Subir$/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Nota$/i }));
+    expect(screen.queryByRole("link", { name: /Ver marco/i })).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: /^Nota$/i }));
     const textarea = await screen.findByPlaceholderText(/Escribe una nota/i);
     fireEvent.change(textarea, { target: { value: "Os quiero mucho" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar nota al marco/i }));
@@ -173,42 +168,49 @@ describe("EnviarClient", () => {
       expect(screen.getByText(/Nota enviada al marco/i)).toBeInTheDocument();
     });
 
+    // Open Marco hub: 4 navigation buttons + "Ver marco" directly under active frame, NO hugs section
     fireEvent.click(screen.getByRole("button", { name: /^Marco$/i }));
-    expect(await screen.findByText(/Mamá te extraña ❤️/i)).toBeInTheDocument();
-    expect(screen.getByText("Nevando")).toBeInTheDocument();
+    const verMarcoLink = await screen.findByRole("link", { name: /Ver marco/i });
+    expect(verMarcoLink).toHaveAttribute(
+      "href",
+      "/marco?frameId=00000000-0000-4000-8000-000000000001"
+    );
+    expect(screen.queryByText(/Abrazos recibidos/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/te extraña/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Estado del marco/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ajustes del marco/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Respaldo y espacio en R2/i })).toBeInTheDocument();
 
-    // Open overlay edit modal and update caption, location, and date
+    // Navigate to Recuerdos enviados subview
+    fireEvent.click(screen.getByRole("button", { name: /Recuerdos enviados \(2\)/i }));
+    expect(await screen.findByText("Nevando")).toBeInTheDocument();
+
+    // Open overlay edit modal and update caption and date
     const editButtons = screen.getAllByRole("button", { name: /^Editar$/i });
     fireEvent.click(editButtons[editButtons.length - 1]);
     const dialog = await screen.findByRole("dialog", { name: /Editar recuerdo/i });
     expect(dialog).toBeInTheDocument();
 
-    const captionInput = screen.getByLabelText(/Pie de foto/i);
-    fireEvent.change(captionInput, { target: { value: "Nevando fuerte" } });
-
-    const dateInput = screen.getByLabelText(/Fecha del recuerdo/i);
-    fireEvent.change(dateInput, { target: { value: "2026-12-20" } });
-
+    fireEvent.change(screen.getByLabelText(/Pie de foto/i), { target: { value: "Nevando fuerte" } });
+    fireEvent.change(screen.getByLabelText(/Fecha del recuerdo/i), { target: { value: "2026-12-20" } });
     fireEvent.click(screen.getByRole("button", { name: /Guardar cambios/i }));
+
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: /Editar recuerdo/i })).not.toBeInTheDocument();
     });
     expect(screen.getByText("Nevando fuerte")).toBeInTheDocument();
+
+    // Return to compact Marco hub via "Volver"
+    fireEvent.click(screen.getByRole("button", { name: /Volver/i }));
+    expect(await screen.findByRole("button", { name: /Estado del marco/i })).toBeInTheDocument();
   });
 
-  it("caps hugs to latest 3, shows only latest 3 memories inline, and searches all memories inside the Ver más modal", async () => {
+  it("shows all memories with inline search directly inside the Recuerdos enviados subview", async () => {
     const fourMemories: MemoryRecord[] = [
       { ...MEMORIES[0], id: "m1", caption: "Foto Uno", location: "Cracovia", createdAt: "2026-12-25T11:00:00Z" },
       { ...MEMORIES[0], id: "m2", caption: "Foto Dos", location: "Cracovia", createdAt: "2026-12-24T11:00:00Z" },
       { ...MEMORIES[0], id: "m3", caption: "Foto Tres", location: "Viena", createdAt: "2026-12-23T11:00:00Z" },
       { ...MEMORIES[0], id: "m4", caption: "Recuerdo antiguo Praga", location: "Praga", createdAt: "2026-11-10T11:00:00Z" },
-    ];
-    const fiveHugs = [
-      { id: "r1", kind: "miss_you", fromMember: "Mamá", memoryId: "m1", createdAt: "2026-12-25T11:10:00Z" },
-      { id: "r2", kind: "miss_you", fromMember: "Papá", memoryId: "m1", createdAt: "2026-12-25T11:09:00Z" },
-      { id: "r3", kind: "miss_you", fromMember: "Andrés", memoryId: "m1", createdAt: "2026-12-25T11:08:00Z" },
-      { id: "r4", kind: "miss_you", fromMember: "Gabriel", memoryId: "m1", createdAt: "2026-12-25T11:07:00Z" },
-      { id: "r5", kind: "miss_you", fromMember: "Abuela", memoryId: "m1", createdAt: "2026-12-25T11:06:00Z" },
     ];
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -219,9 +221,6 @@ describe("EnviarClient", () => {
       if (url.includes("/api/sender/memories")) {
         return new Response(JSON.stringify({ memories: fourMemories }), { status: 200 });
       }
-      if (url.includes("/api/sender/reactions")) {
-        return new Response(JSON.stringify({ reactions: fiveHugs }), { status: 200 });
-      }
       return new Response(JSON.stringify({ results: [] }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -229,37 +228,33 @@ describe("EnviarClient", () => {
     render(<EnviarClient r2PublicUrl="/api/media" vapidPublicKey="" />);
     fireEvent.click(await screen.findByRole("button", { name: /^Marco$/i }));
 
-    // Only latest 3 hugs shown (Mamá, Papá, Andrés — NOT Gabriel or Abuela)
-    expect(await screen.findByText(/Mamá te extraña ❤️/i)).toBeInTheDocument();
-    expect(screen.getByText(/Papá te extraña ❤️/i)).toBeInTheDocument();
-    expect(screen.getByText(/Andrés te extraña ❤️/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Gabriel te extraña ❤️/i)).not.toBeInTheDocument();
+    // Memories are NOT dumped inline on the compact hub
+    expect(screen.queryByText("Foto Uno")).not.toBeInTheDocument();
 
-    // Only latest 3 memories inline (4th is hidden behind "Ver más")
-    expect(screen.getByText("Foto Uno")).toBeInTheDocument();
-    expect(screen.queryByText("Recuerdo antiguo Praga")).not.toBeInTheDocument();
-
-    // Open "Ver más" overlay modal and filter by location/date/text
-    fireEvent.click(screen.getByRole("button", { name: /Ver más \(4 recuerdos\)/i }));
-    const allDialog = await screen.findByRole("dialog", { name: /Todos los recuerdos/i });
-    expect(allDialog).toBeInTheDocument();
+    // Open "Recuerdos enviados (4)" subview
+    fireEvent.click(await screen.findByRole("button", { name: /Recuerdos enviados \(4\)/i }));
+    expect(await screen.findByText("Foto Uno")).toBeInTheDocument();
     expect(screen.getByText("Recuerdo antiguo Praga")).toBeInTheDocument();
 
-    const searchInput = within(allDialog).getByLabelText(/Buscar recuerdos/i);
+    // Filter inline by month/location
+    const searchInput = screen.getByLabelText(/Buscar recuerdos/i);
     fireEvent.change(searchInput, { target: { value: "noviembre" } });
-    expect(within(allDialog).getByText("Recuerdo antiguo Praga")).toBeInTheDocument();
-    expect(within(allDialog).queryByText("Foto Tres")).not.toBeInTheDocument();
+    expect(screen.getByText("Recuerdo antiguo Praga")).toBeInTheDocument();
+    expect(screen.queryByText("Foto Tres")).not.toBeInTheDocument();
   });
 
-  it("supports multi-frame creation/switching, remote frame reload button, and pinned memory unpin banner", async () => {
+  it("supports multi-frame creation/switching, remote reload inside Estado del marco, pinned unpin banner, and member role restrictions", async () => {
     const f1Id = "00000000-0000-4000-8000-000000000001";
     const f2Id = "00000000-0000-4000-8000-000000000002";
+    const f3Id = "00000000-0000-4000-8000-000000000003";
     const framesList: Array<{
       id: string;
       name: string;
       pairCode: string;
       effectivePairCode: string;
+      inviteCode: string;
       isDefault: boolean;
+      role: "owner" | "member";
       recipientLabel: string;
       lastSeenFrameAt: string | null;
       albumMode: "slideshow" | "pinned";
@@ -270,11 +265,26 @@ describe("EnviarClient", () => {
         name: "Casa",
         pairCode: "default",
         effectivePairCode: "PAIR123",
+        inviteCode: "INV-CASA",
         isDefault: true,
+        role: "owner",
         recipientLabel: "casa",
         lastSeenFrameAt: "2026-12-25T11:00:00Z",
         albumMode: "pinned",
         pinnedMemoryId: "m1",
+      },
+      {
+        id: f3Id,
+        name: "Abuelos",
+        pairCode: "CERQ-ABU",
+        effectivePairCode: "CERQ-ABU",
+        inviteCode: "INV-ABU",
+        isDefault: false,
+        role: "member",
+        recipientLabel: "los abuelos",
+        lastSeenFrameAt: "2026-12-25T11:00:00Z",
+        albumMode: "slideshow",
+        pinnedMemoryId: null,
       },
     ];
     let reloadCalled = false;
@@ -282,6 +292,24 @@ describe("EnviarClient", () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        return new Response(
+          JSON.stringify({ user: { id: "user-admin", username: "alex", displayName: "Alex", isInstanceAdmin: true } }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/members")) {
+        return new Response(
+          JSON.stringify({
+            role: url.includes(f3Id) ? "member" : "owner",
+            inviteCode: url.includes(f3Id) ? null : "INV-CASA",
+            members: [
+              { userId: "user-admin", username: "alex", displayName: "Alex", role: "owner", createdAt: "2026-12-25T10:00:00Z" },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
       if (url.includes("/api/sender/frames") && url.includes("/reload") && init?.method === "POST") {
         reloadCalled = true;
         return new Response(JSON.stringify({ ok: true, syncVersion: 4, reloadNonce: 1 }), { status: 200 });
@@ -293,7 +321,9 @@ describe("EnviarClient", () => {
           name: body.name,
           pairCode: "CERQ-2222",
           effectivePairCode: "CERQ-2222",
+          inviteCode: "INV-2222",
           isDefault: false,
+          role: "owner" as const,
           recipientLabel: body.name,
           lastSeenFrameAt: null,
           albumMode: "slideshow" as const,
@@ -315,21 +345,21 @@ describe("EnviarClient", () => {
       }
       if (url.includes("/api/sender/settings")) {
         const isF2 = url.includes(f2Id);
+        const isF3 = url.includes(f3Id);
         return new Response(
           JSON.stringify({
             settings: isF2
               ? makeSettings({ frameId: f2Id, recipientLabel: "Laura" })
-              : makeSettings({ frameId: f1Id, albumMode: "pinned", pinnedMemoryId: "m1" }),
-            pairCode: isF2 ? "CERQ-2222" : "PAIR123",
+              : isF3
+                ? makeSettings({ frameId: f3Id, recipientLabel: "los abuelos" })
+                : makeSettings({ frameId: f1Id, albumMode: "pinned", pinnedMemoryId: "m1" }),
+            pairCode: isF2 ? "CERQ-2222" : isF3 ? "CERQ-ABU" : "PAIR123",
           }),
           { status: 200 }
         );
       }
       if (url.includes("/api/sender/memories")) {
-        return new Response(JSON.stringify({ memories: url.includes(f2Id) ? [] : MEMORIES }), { status: 200 });
-      }
-      if (url.includes("/api/sender/reactions")) {
-        return new Response(JSON.stringify({ reactions: [] }), { status: 200 });
+        return new Response(JSON.stringify({ memories: url.includes(f1Id) ? MEMORIES : [] }), { status: 200 });
       }
       if (url.includes("/api/sender/storage")) {
         return new Response(
@@ -349,13 +379,29 @@ describe("EnviarClient", () => {
     fireEvent.click(screen.getByRole("button", { name: /Volver al carrusel/i }));
     await waitFor(() => expect(unpinnedCalled).toBe(true));
 
-    // Remote reload button triggers reload API
-    fireEvent.click(screen.getByRole("button", { name: /Actualizar marco/i }));
+    // Switch to member Home ("Abuelos"): owner-only buttons ("Ajustes del marco" & "Respaldo y espacio en R2") are hidden
+    fireEvent.click(screen.getByRole("button", { name: /^Abuelos$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Enviando desde Cracovia a los abuelos/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /Ajustes del marco/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Respaldo y espacio en R2/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Ver marco/i })).toHaveAttribute("href", `/marco?frameId=${f3Id}`);
+
+    // Switch back to owner Home ("Casa") and open Estado del marco -> trigger remote reload
+    fireEvent.click(screen.getByRole("button", { name: /^Casa$/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Ajustes del marco/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Estado del marco/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Actualizar marco/i }));
     expect(await screen.findByText(/Señal enviada/i)).toBeInTheDocument();
     expect(reloadCalled).toBe(true);
 
-    // Create a second frame ("Pareja") and verify frame switcher updates destination label
-    const newFrameInput = screen.getByPlaceholderText(/Añadir otro marco/i);
+    // Return to hub, open "+ Gestionar", create a new Home ("Pareja")
+    fireEvent.click(screen.getByRole("button", { name: /Volver/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /\+ Gestionar/i }));
+    const newFrameInput = await screen.findByPlaceholderText(/Añadir otro marco/i);
     fireEvent.change(newFrameInput, { target: { value: "Pareja" } });
     fireEvent.click(screen.getByRole("button", { name: /Crear marco/i }));
     await waitFor(() => {

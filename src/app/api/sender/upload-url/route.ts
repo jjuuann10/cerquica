@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender } from "@/lib/auth";
-import { validateUploadRequest } from "@/lib/r2";
+import { getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
+import { resolveR2ForFrame, validateUploadRequest } from "@/lib/r2";
 import { getRuntime } from "@/lib/runtime";
 
 const uploadUrlSchema = z.object({
+  frameId: z.string().uuid().optional(),
   kind: z.enum(["photo", "video"]),
   mimeType: z.string().min(1),
   sizeBytes: z.number().int().positive(),
@@ -12,8 +13,9 @@ const uploadUrlSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
+  const { repo, r2 } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -32,7 +34,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: check.error }, { status: 400 });
   }
 
-  const { r2 } = getRuntime();
-  const signed = await r2.createPresignedUpload(parsed.data);
+  let targetR2 = r2;
+  if (parsed.data.frameId) {
+    const access = await requireFrameAccess(repo, auth, parsed.data.frameId, "member");
+    if (access instanceof NextResponse) return access;
+    const frame = await repo.getFrameById(parsed.data.frameId);
+    if (!frame) {
+      return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
+    }
+    targetR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+  }
+
+  const signed = await targetR2.createPresignedUpload(parsed.data);
   return NextResponse.json(signed);
 }

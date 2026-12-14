@@ -1,40 +1,75 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Frame, Heart, ImagePlus, LogOut, PenLine } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Frame,
+  HardDrive,
+  ImagePlus,
+  Images,
+  LogOut,
+  PenLine,
+  Pin,
+  Play,
+  SlidersHorizontal,
+  Wifi,
+} from "lucide-react";
 import { CerquicaIsotipo, CerquicaWordmark } from "@/components/CerquicaBrand";
-import type { FrameSettingsRecord, MemoryRecord, ReactionRecord } from "@/db/repository";
+import type { FrameSettingsRecord, HomeRole, MemoryRecord } from "@/db/repository";
 import { getRecentLocations } from "@/lib/globe-logic";
 import { FormularioMedia } from "./components/FormularioMedia";
 import { FormularioNota } from "./components/FormularioNota";
 import { HistorialRecuerdos } from "./components/HistorialRecuerdos";
 import { OnboardingCuestionario } from "./components/OnboardingCuestionario";
 import { PanelAlmacenamiento } from "./components/PanelAlmacenamiento";
-import { PanelMarco, type SenderFrameSummary } from "./components/PanelMarco";
+import {
+  AjustesMarcoView,
+  type CustomR2FormInput,
+  EstadoMarcoView,
+  formatRelativeTime,
+  SelectorMarcosCard,
+  type SenderFrameSummary,
+} from "./components/PanelMarco";
 
 interface EnviarClientProps {
   r2PublicUrl: string;
   vapidPublicKey: string;
 }
 
+interface CurrentUserInfo {
+  id: string;
+  username: string;
+  displayName: string;
+  isInstanceAdmin: boolean;
+}
+
 type Tab = "upload" | "note" | "frame";
+type FrameSubView = "hub" | "status" | "settings" | "storage" | "memories";
+
+const SUBVIEW_TITLES: Record<Exclude<FrameSubView, "hub">, string> = {
+  status: "Estado del marco",
+  settings: "Ajustes del marco",
+  storage: "Respaldo y espacio en R2",
+  memories: "Recuerdos enviados",
+};
 
 export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps) {
   const [tab, setTab] = useState<Tab>("upload");
+  const [frameSubView, setFrameSubView] = useState<FrameSubView>("hub");
+  const [currentUser, setCurrentUser] = useState<CurrentUserInfo | null>(null);
   const [frames, setFrames] = useState<SenderFrameSummary[]>([]);
   const [activeFrameId, setActiveFrameId] = useState<string | null>(null);
   const [settings, setSettings] = useState<FrameSettingsRecord | null>(null);
   const [pairCode, setPairCode] = useState("");
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
-  const [reactions, setReactions] = useState<ReactionRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadFrameData = useCallback(async (targetFrameId?: string | null) => {
     const query = targetFrameId ? `?frameId=${encodeURIComponent(targetFrameId)}` : "";
-    const [sRes, mRes, rRes] = await Promise.all([
+    const [sRes, mRes] = await Promise.all([
       fetch(`/api/sender/settings${query}`),
       fetch(`/api/sender/memories${query}`),
-      fetch(`/api/sender/reactions${query}`),
     ]);
 
     let loadedSettings: FrameSettingsRecord | null = null;
@@ -51,10 +86,6 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
       const mJson = (await mRes.json()) as { memories: MemoryRecord[] };
       setMemories(mJson.memories);
     }
-    if (rRes.ok) {
-      const rJson = (await rRes.json()) as { reactions: ReactionRecord[] };
-      setReactions(rJson.reactions);
-    }
     return loadedSettings;
   }, []);
 
@@ -62,7 +93,13 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     try {
       const res = await fetch("/api/sender/frames");
       if (res.ok) {
-        const json = (await res.json()) as { frames?: SenderFrameSummary[] };
+        const json = (await res.json()) as {
+          frames?: SenderFrameSummary[];
+          currentUser?: CurrentUserInfo | null;
+        };
+        if (json.currentUser !== undefined) {
+          setCurrentUser(json.currentUser);
+        }
         if (Array.isArray(json.frames) && json.frames.length > 0) {
           setFrames(json.frames);
           return json.frames;
@@ -79,6 +116,7 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
           pairCode: fallbackPairCode || "default",
           effectivePairCode: fallbackPairCode,
           isDefault: true,
+          role: "owner",
           recipientLabel: fallbackSettings.recipientLabel,
           lastSeenFrameAt: fallbackSettings.lastSeenFrameAt,
           albumMode: fallbackSettings.albumMode,
@@ -111,6 +149,7 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
   const handleSelectFrame = async (frameId: string) => {
     if (frameId === activeFrameId) return;
     setActiveFrameId(frameId);
+    setFrameSubView("hub");
     await loadFrameData(frameId);
   };
 
@@ -139,11 +178,14 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     }
   };
 
-  const handleCreateFrame = async (name: string) => {
+  const handleCreateFrame = async (name: string, r2Config?: CustomR2FormInput | null) => {
     const res = await fetch("/api/sender/frames", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({
+        name,
+        ...(r2Config ? { r2Config } : {}),
+      }),
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -152,6 +194,7 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     const { frame } = (await res.json()) as { frame: SenderFrameSummary };
     setFrames((prev) => [...prev, frame]);
     setActiveFrameId(frame.id);
+    setFrameSubView("hub");
     await loadFrameData(frame.id);
   };
 
@@ -175,8 +218,19 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
       setFrames(nextFrames);
       if (activeFrameId === frameId && nextFrames[0]) {
         setActiveFrameId(nextFrames[0].id);
+        setFrameSubView("hub");
         await loadFrameData(nextFrames[0].id);
       }
+    }
+  };
+
+  const handleLeftFrame = async (frameId: string) => {
+    const nextFrames = frames.filter((f) => f.id !== frameId);
+    setFrames(nextFrames);
+    setFrameSubView("hub");
+    if (nextFrames[0]) {
+      setActiveFrameId(nextFrames[0].id);
+      await loadFrameData(nextFrames[0].id);
     }
   };
 
@@ -205,19 +259,31 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     );
   }
 
-  const latestMissYou = reactions.find((r) => r.kind === "miss_you") ?? null;
   const frameActive = Boolean(settings.lastSeenFrameAt);
   const currentFrameId = activeFrameId ?? settings.frameId;
   const activeFrameObj = frames.find((f) => f.id === currentFrameId) ?? null;
   const activeFrameName = activeFrameObj?.name ?? settings.recipientLabel;
+  const activeRole: HomeRole = activeFrameObj?.role ?? "owner";
+  const isOwner = activeRole === "owner";
+  const isInstanceAdmin = currentUser ? currentUser.isInstanceAdmin : true;
   const pinnedMemory =
     settings.albumMode === "pinned" && settings.pinnedMemoryId
       ? memories.find((m) => m.id === settings.pinnedMemoryId) ?? null
       : null;
 
+  const pinnedThumbUrl = pinnedMemory
+    ? pinnedMemory.thumbKey
+      ? `${r2PublicUrl}/${pinnedMemory.thumbKey}`
+      : pinnedMemory.type === "photo" && pinnedMemory.mediaKey
+        ? `${r2PublicUrl}/${pinnedMemory.mediaKey}`
+        : null
+    : null;
+
+  const lastSeenLabel = formatRelativeTime(settings.lastSeenFrameAt);
+
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-lg flex-col overflow-x-clip bg-canvas pb-28 text-paper">
-      {/* Header */}
+      {/* Clean top header matching Stitch v2 (no "Ver marco" pill here) */}
       <header className="flex items-center justify-between gap-2 border-b border-paper/10 px-4 py-4 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <CerquicaIsotipo className="h-10 w-10 shrink-0 rounded-xl shadow-md" />
@@ -236,71 +302,18 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <a
-            href={`/marco?frameId=${encodeURIComponent(currentFrameId)}`}
-            className="rounded-full border border-paper/10 bg-paper/10 px-3.5 py-1.5 text-xs font-medium text-paper/90 transition hover:bg-paper/20"
-          >
-            Ver marco
-          </a>
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            aria-label="Cerrar sesión"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-paper/10 bg-paper/10 text-paper/75 transition hover:bg-paper/20"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => void handleLogout()}
+          aria-label="Cerrar sesión"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-paper/10 bg-paper/10 text-paper/75 transition hover:bg-paper/20"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
       </header>
 
-      {/* Multi-frame switcher (visible when there are 2+ frames) */}
-      {frames.length > 1 && (
-        <div className="flex gap-2 overflow-x-auto border-b border-paper/10 px-5 py-2.5">
-          {frames.map((frame) => {
-            const isCurrent = frame.id === currentFrameId;
-            return (
-              <button
-                key={frame.id}
-                type="button"
-                onClick={() => void handleSelectFrame(frame.id)}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                  isCurrent
-                    ? "bg-gold text-ink shadow"
-                    : "border border-paper/15 bg-[#1F1A19] text-paper/75 hover:bg-paper/10"
-                }`}
-              >
-                {frame.name}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Compact affectionate reaction banner from home (Stitch layout) */}
-      {latestMissYou && (
-        <div className="px-5 pt-4">
-          <button
-            type="button"
-            onClick={() => setTab("frame")}
-            className="flex w-full items-center justify-between gap-2 rounded-2xl border border-accent/30 bg-accent/12 px-4 py-2.5 text-left text-xs text-paper/90 transition hover:bg-accent/18"
-          >
-            <span className="inline-flex items-center gap-2 truncate">
-              <Heart className="h-3.5 w-3.5 shrink-0 fill-accent text-accent" />
-              <span className="truncate">
-                <strong className="font-semibold text-paper">
-                  {latestMissYou.fromMember ?? settings.recipientLabel}
-                </strong>{" "}
-                tocó &ldquo;Te echo de menos&rdquo;
-              </span>
-            </span>
-            <Heart className="h-3.5 w-3.5 shrink-0 text-accent/80" />
-          </button>
-        </div>
-      )}
-
       {/* Active tab */}
-      <main className="flex-1 px-5 py-6">
+      <main className="flex-1 px-5 py-5">
         {tab === "upload" && (
           <FormularioMedia
             defaultCity={settings.erasmusCity}
@@ -323,38 +336,195 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
           />
         )}
 
-        {tab === "frame" && (
-          <div className="space-y-6">
-            <PanelMarco
-              settings={settings}
-              reactions={reactions}
-              pairCode={pairCode}
-              vapidPublicKey={vapidPublicKey}
+        {tab === "frame" && frameSubView === "hub" && (
+          <div className="space-y-4">
+            <SelectorMarcosCard
               frames={frames}
-              pinnedMemory={pinnedMemory}
-              r2PublicUrl={r2PublicUrl}
-              onSettingsUpdated={setSettings}
-              onUnpinMemory={() => handlePinMemory(null)}
+              activeFrameId={currentFrameId}
+              activeFrameName={activeFrameName}
+              activeRole={activeRole}
+              isInstanceAdmin={isInstanceAdmin}
               onSelectFrame={(id) => void handleSelectFrame(id)}
               onCreateFrame={handleCreateFrame}
               onRenameFrame={handleRenameFrame}
               onDeleteFrame={handleDeleteFrame}
             />
-            <PanelAlmacenamiento
-              activeFrameId={currentFrameId}
-              activeFrameName={activeFrameName}
-              memories={memories}
-              frames={frames}
-              r2PublicUrl={r2PublicUrl}
-              onDeleted={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
-            />
-            <section className="space-y-3">
-              <h3 className="font-serif text-xl italic text-paper">Recuerdos enviados ({memories.length})</h3>
+
+            {/* Pinned memory quick banner */}
+            {isOwner && settings.albumMode === "pinned" && settings.pinnedMemoryId && (
+              <section className="flex items-center justify-between gap-3 rounded-2xl border border-gold/40 bg-gold/10 p-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  {pinnedThumbUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={pinnedThumbUrl}
+                      crossOrigin="anonymous"
+                      alt={pinnedMemory?.caption ?? "Recuerdo fijado"}
+                      className="h-10 w-10 shrink-0 rounded-xl object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold/20 text-gold">
+                      <Pin className="h-4 w-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-gold">
+                      Fijado en el marco
+                    </p>
+                    <p className="truncate text-xs text-paper">
+                      {pinnedMemory?.caption || pinnedMemory?.location || "Recuerdo fijado"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handlePinMemory(null)}
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full bg-gold px-3.5 text-xs font-semibold text-ink transition hover:opacity-90"
+                >
+                  <Play className="h-3 w-3" />
+                  Volver al carrusel
+                </button>
+              </section>
+            )}
+
+            {/* 4 compact hub buttons leading to detail subviews */}
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setFrameSubView("status")}
+                className="flex w-full items-center gap-3.5 rounded-2xl border border-paper/10 bg-[#1F1A19] px-4 py-3.5 text-left transition hover:border-paper/20 hover:bg-[#251F1E] active:scale-[0.99]"
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gold/15 text-gold">
+                  <Wifi className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-paper">Estado del marco</p>
+                  <p className="truncate text-xs text-paper/60">
+                    {lastSeenLabel} · Miembros, enlace y recarga
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-paper/45" />
+              </button>
+
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setFrameSubView("settings")}
+                  className="flex w-full items-center gap-3.5 rounded-2xl border border-paper/10 bg-[#1F1A19] px-4 py-3.5 text-left transition hover:border-paper/20 hover:bg-[#251F1E] active:scale-[0.99]"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gold/15 text-gold">
+                    <SlidersHorizontal className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-paper">Ajustes del marco</p>
+                    <p className="truncate text-xs text-paper/60">
+                      {settings.erasmusCity} · Noche {settings.nightStart}–{settings.nightEnd} · Carta
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-paper/45" />
+                </button>
+              )}
+
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setFrameSubView("storage")}
+                  className="flex w-full items-center gap-3.5 rounded-2xl border border-paper/10 bg-[#1F1A19] px-4 py-3.5 text-left transition hover:border-paper/20 hover:bg-[#251F1E] active:scale-[0.99]"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gold/15 text-gold">
+                    <HardDrive className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-paper">Respaldo y espacio en R2</p>
+                    <p className="truncate text-xs text-paper/60">
+                      Copia .zip y archivos pesados
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-paper/45" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setFrameSubView("memories")}
+                className="flex w-full items-center gap-3.5 rounded-2xl border border-paper/10 bg-[#1F1A19] px-4 py-3.5 text-left transition hover:border-paper/20 hover:bg-[#251F1E] active:scale-[0.99]"
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent/15 text-accent">
+                  <Images className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-paper">
+                    Recuerdos enviados ({memories.length})
+                  </p>
+                  <p className="truncate text-xs text-paper/60">
+                    Buscar, editar, fijar o borrar
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-paper/45" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === "frame" && frameSubView !== "hub" && (
+          <div className="space-y-4">
+            {/* Subview navigation bar */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setFrameSubView("hub")}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-paper/12 bg-[#1F1A19] px-3.5 text-xs font-medium text-paper/90 transition hover:bg-paper/15"
+              >
+                <ArrowLeft className="h-4 w-4 text-gold" />
+                <span>Volver</span>
+              </button>
+              <span className="rounded-full bg-paper/10 px-3 py-1 text-xs font-medium text-gold">
+                {activeFrameName}
+              </span>
+            </div>
+
+            <h2 className="font-serif text-2xl italic text-paper">
+              {frameSubView === "memories"
+                ? `Recuerdos enviados (${memories.length})`
+                : SUBVIEW_TITLES[frameSubView]}
+            </h2>
+
+            {frameSubView === "status" && (
+              <EstadoMarcoView
+                settings={settings}
+                pairCode={pairCode}
+                vapidPublicKey={vapidPublicKey}
+                activeFrame={activeFrameObj}
+                onLeftFrame={(id) => void handleLeftFrame(id)}
+              />
+            )}
+
+            {frameSubView === "settings" && isOwner && (
+              <AjustesMarcoView
+                settings={settings}
+                onSettingsUpdated={setSettings}
+              />
+            )}
+
+            {frameSubView === "storage" && isOwner && (
+              <PanelAlmacenamiento
+                activeFrameId={currentFrameId}
+                activeFrameName={activeFrameName}
+                memories={memories}
+                frames={frames.filter((f) => f.role === "owner")}
+                r2PublicUrl={r2PublicUrl}
+                onDeleted={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
+              />
+            )}
+
+            {frameSubView === "memories" && (
               <HistorialRecuerdos
                 memories={memories}
                 settings={settings}
                 r2PublicUrl={r2PublicUrl}
                 recentLocations={recentLocations}
+                userRole={activeRole}
+                currentUserId={currentUser?.id ?? null}
                 onUpdated={(updated) =>
                   setMemories((prev) =>
                     prev
@@ -365,7 +535,7 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
                 onDeleted={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
                 onPinMemory={handlePinMemory}
               />
-            </section>
+            )}
           </div>
         )}
       </main>
@@ -375,7 +545,10 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
         <div className="pointer-events-auto mx-auto grid max-w-md grid-cols-3 gap-1.5 rounded-full border border-paper/12 bg-[#1e1817]/95 p-1.5 shadow-2xl backdrop-blur-md">
           <button
             type="button"
-            onClick={() => setTab("upload")}
+            onClick={() => {
+              setTab("upload");
+              setFrameSubView("hub");
+            }}
             className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
               tab === "upload" ? "bg-accent text-paper shadow" : "text-paper/65 hover:text-paper"
             }`}
@@ -385,7 +558,10 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
           </button>
           <button
             type="button"
-            onClick={() => setTab("note")}
+            onClick={() => {
+              setTab("note");
+              setFrameSubView("hub");
+            }}
             className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
               tab === "note" ? "bg-accent text-paper shadow" : "text-paper/65 hover:text-paper"
             }`}
@@ -395,7 +571,10 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
           </button>
           <button
             type="button"
-            onClick={() => setTab("frame")}
+            onClick={() => {
+              setTab("frame");
+              setFrameSubView("hub");
+            }}
             className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
               tab === "frame" ? "bg-accent text-paper shadow" : "text-paper/65 hover:text-paper"
             }`}

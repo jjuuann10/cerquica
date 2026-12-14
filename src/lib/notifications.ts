@@ -27,8 +27,9 @@ function ensureVapidConfigured(): boolean {
   return true;
 }
 
-async function deliverToAllSubscriptions(
+async function deliverToSubscriptions(
   repo: CerquicaRepository,
+  subs: PushSubscriptionRecord[],
   payload: string,
   deps: NotificationDeps = {}
 ): Promise<{ delivered: number; total: number; pruned: number; errors: string[]; hasVapid: boolean }> {
@@ -37,7 +38,6 @@ async function deliverToAllSubscriptions(
     return { delivered: 0, total: 0, pruned: 0, errors: ["VAPID keys not configured"], hasVapid: false };
   }
 
-  const subs = await repo.listPushSubscriptions();
   if (subs.length === 0) {
     return { delivered: 0, total: 0, pruned: 0, errors: [], hasVapid: true };
   }
@@ -108,21 +108,26 @@ export async function notifyMissYou(
     : `Desde ${input.recipientLabel} te extrañan ❤️`;
   const body = input.caption?.trim()
     ? `Estaban mirando: "${input.caption.trim().slice(0, 90)}"`
-    : "Alguien acaba de pensar en ti frente al marco.";
+    : `Alguien acaba de pensar en ti frente al marco de ${input.recipientLabel}.`;
   const payload = JSON.stringify({ title, body, url: "/enviar" });
 
-  const result = await deliverToAllSubscriptions(repo, payload, deps);
+  const subs = input.frameId
+    ? await repo.listPushSubscriptionsForFrame(input.frameId)
+    : await repo.listPushSubscriptions();
+  const result = await deliverToSubscriptions(repo, subs, payload, deps);
   return { notified: result.delivered > 0, throttled: false };
 }
 
 export async function sendTestPushNotification(
   repo: CerquicaRepository,
-  deps: NotificationDeps = {}
+  deps: NotificationDeps = {},
+  userId?: string | null
 ): Promise<{ delivered: number; total: number; pruned: number; errors: string[]; hasVapid: boolean }> {
   const payload = JSON.stringify({
     title: "Cerquica · Aviso de prueba ❤️",
     body: "Las notificaciones están llegando correctamente a tu móvil.",
     url: "/enviar",
   });
-  return deliverToAllSubscriptions(repo, payload, deps);
+  const subs = await repo.listPushSubscriptions(userId);
+  return deliverToSubscriptions(repo, subs, payload, deps);
 }

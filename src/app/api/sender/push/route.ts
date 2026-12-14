@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender } from "@/lib/auth";
+import { resolveSenderAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
 const subscribeSchema = z.object({
@@ -16,8 +16,9 @@ const unsubscribeSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
+  const { repo } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -31,8 +32,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Suscripción Web Push inválida" }, { status: 400 });
   }
 
-  const { repo } = getRuntime();
   await repo.upsertPushSubscription({
+    userId: auth.userId,
     endpoint: parsed.data.endpoint,
     p256dh: parsed.data.keys.p256dh,
     auth: parsed.data.keys.auth,
@@ -42,8 +43,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
+  const { repo } = getRuntime();
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
 
   let body: unknown;
   try {
@@ -57,7 +59,6 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Endpoint inválido" }, { status: 400 });
   }
 
-  const { repo } = getRuntime();
   await repo.deletePushSubscription(parsed.data.endpoint);
   return NextResponse.json({ ok: true });
 }

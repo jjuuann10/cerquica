@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSender, resolveSenderFrameId } from "@/lib/auth";
+import {
+  getSessionSecret,
+  requireFrameAccess,
+  resolveSenderAuth,
+  resolveSenderFrameId,
+} from "@/lib/auth";
+import { resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -27,36 +33,44 @@ const patchSettingsSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { repo } = getRuntime();
-  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const frameIdOrError = await resolveSenderFrameId(request, repo, auth);
   if (frameIdOrError instanceof NextResponse) return frameIdOrError;
+
+  const access = await requireFrameAccess(repo, auth, frameIdOrError, "member");
+  if (access instanceof NextResponse) return access;
 
   const [settings, frame] = await Promise.all([
     repo.getSettings(frameIdOrError),
     repo.getFrameById(frameIdOrError),
   ]);
-  const pairCode =
+  const rawPairCode =
     frame && !(frame.isDefault && frame.pairCode === "default")
       ? frame.pairCode
       : (process.env.FRAME_PAIR_SECRET ?? "");
+  const pairCode = access.role === "owner" ? rawPairCode : "";
 
   return NextResponse.json({
     settings,
+    role: access.role,
     pairCodeConfigured: Boolean(pairCode),
     pairCode,
   });
 }
 
 export async function PATCH(request: Request) {
-  const denied = await requireSender(request);
-  if (denied) return denied;
-
   const { repo, r2, geocode } = getRuntime();
-  const frameIdOrError = await resolveSenderFrameId(request, repo);
+  const auth = await resolveSenderAuth(request, repo);
+  if (auth instanceof NextResponse) return auth;
+
+  const frameIdOrError = await resolveSenderFrameId(request, repo, auth);
   if (frameIdOrError instanceof NextResponse) return frameIdOrError;
+
+  const access = await requireFrameAccess(repo, auth, frameIdOrError, "owner");
+  if (access instanceof NextResponse) return access;
 
   let body: unknown;
   try {
@@ -106,7 +120,9 @@ export async function PATCH(request: Request) {
   }
 
   const settings = await repo.updateSettings(updatePatch, { bumpSync: true, frameId: frameIdOrError });
-  await publishSyncBestEffort(r2, settings.syncVersion, null, {
+  const frame = await repo.getFrameById(frameIdOrError);
+  const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+  await publishSyncBestEffort(frameR2, settings.syncVersion, null, {
     frameId: frameIdOrError,
     reloadNonce: settings.reloadNonce,
   });

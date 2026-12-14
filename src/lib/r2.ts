@@ -1,12 +1,15 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type { FrameRecord } from "@/db/repository";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
+import { decryptJsonSecret } from "./crypto";
 import type { ServerEnv } from "./env";
 
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
@@ -63,6 +66,13 @@ export interface R2ObjectInfo {
   key: string;
   sizeBytes: number;
   lastModified: string | null;
+}
+
+export interface CustomR2Config {
+  accountId: string;
+  bucketName: string;
+  accessKeyId: string;
+  secretAccessKey: string;
 }
 
 export interface R2Service {
@@ -240,5 +250,62 @@ export function createR2Service(
       } while (continuationToken);
       return items;
     },
+  };
+}
+
+export async function verifyR2Connection(
+  config: CustomR2Config
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const client = new S3Client({
+      region: "auto",
+      endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: config.accessKeyId,
+        secretAccessKey: config.secretAccessKey,
+      },
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
+    });
+    await client.send(new HeadBucketCommand({ Bucket: config.bucketName }));
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Error desconocido";
+    return { ok: false, error: `No se pudo conectar al bucket R2: ${msg}` };
+  }
+}
+
+const customR2Cache = new Map<string, R2Service>();
+
+export function resolveR2ForFrame(
+  frame: Pick<FrameRecord, "id" | "r2ConfigEnc"> | null | undefined,
+  defaultR2: R2Service,
+  sessionSecret: string
+): { r2: R2Service; storageGroup: string; hasCustomR2: boolean; bucketLabel: string | null } {
+  if (!frame?.r2ConfigEnc) {
+    return { r2: defaultR2, storageGroup: "instance", hasCustomR2: false, bucketLabel: null };
+  }
+  const decoded = decryptJsonSecret<CustomR2Config>(frame.r2ConfigEnc, sessionSecret);
+  if (!decoded || !decoded.accountId || !decoded.bucketName || !decoded.accessKeyId || !decoded.secretAccessKey) {
+    return { r2: defaultR2, storageGroup: "instance", hasCustomR2: false, bucketLabel: null };
+  }
+
+  let service = customR2Cache.get(frame.r2ConfigEnc);
+  if (!service) {
+    service = createR2Service({
+      R2_ACCOUNT_ID: decoded.accountId,
+      R2_BUCKET_NAME: decoded.bucketName,
+      R2_ACCESS_KEY_ID: decoded.accessKeyId,
+      R2_SECRET_ACCESS_KEY: decoded.secretAccessKey,
+    });
+    customR2Cache.set(frame.r2ConfigEnc, service);
+  }
+
+  return {
+    r2: service,
+    storageGroup: `custom:${frame.id}`,
+    hasCustomR2: true,
+    bucketLabel: decoded.bucketName,
   };
 }

@@ -27,6 +27,21 @@ function formatShortDate(iso: string): string {
   }
 }
 
+function formatGiftHeadline(unreadQueue: MemoryRecord[], fallbackSender: string): string {
+  const names: string[] = [];
+  for (const m of unreadQueue) {
+    const name = m.authorName?.trim() || fallbackSender;
+    if (name && !names.includes(name)) names.push(name);
+  }
+  if (names.length <= 1) {
+    return `${names[0] || fallbackSender} os ha mandado algo`;
+  }
+  if (names.length === 2) {
+    return `${names[0]} y ${names[1]} os han mandado algo`;
+  }
+  return `${names[0]}, ${names[1]} y ${names.length - 2} más os han mandado algo`;
+}
+
 export function RegaloPendiente({
   senderName,
   unreadQueue,
@@ -41,6 +56,7 @@ export function RegaloPendiente({
   if (!current) return null;
 
   const remainingAfterThis = unreadQueue.length - 1;
+  const currentAuthor = current.authorName?.trim() || senderName;
 
   if (!unboxing) {
     return (
@@ -67,7 +83,9 @@ export function RegaloPendiente({
 
           {/* Gift Tag */}
           <div className="rounded-2xl border border-paper-border/30 bg-paper px-6 py-3 text-ink shadow">
-            <p className="font-serif text-3xl italic md:text-4xl">{senderName} os ha mandado algo</p>
+            <p className="font-serif text-3xl italic md:text-4xl">
+              {formatGiftHeadline(unreadQueue, senderName)}
+            </p>
           </div>
 
           <p className="mt-5 text-base text-paper/75">
@@ -119,7 +137,7 @@ export function RegaloPendiente({
             </p>
             <div className="mt-8 flex items-center justify-between text-sm text-ink-muted">
               <span>{formatShortDate(current.createdAt)}</span>
-              <span className="font-serif text-xl italic text-accent">— {senderName}</span>
+              <span className="font-serif text-xl italic text-accent">— {currentAuthor}</span>
             </div>
           </div>
         )}
@@ -185,7 +203,7 @@ export function RegaloPendiente({
 
         {/* Subtle badge showing progress */}
         <div className="absolute left-5 top-5 z-20 rounded-full bg-canvas/75 px-4 py-2 text-sm font-medium text-paper backdrop-blur">
-          Regalo de {senderName} · {unreadQueue.length === 1 ? "Último" : `Quedan ${unreadQueue.length}`}
+          Regalo de {currentAuthor} · {unreadQueue.length === 1 ? "Último" : `Quedan ${unreadQueue.length}`}
         </div>
       </div>
 

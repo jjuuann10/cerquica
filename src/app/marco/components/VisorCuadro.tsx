@@ -55,6 +55,8 @@ export function VisorCuadro({
     }
   }, [videoUnmuted, memory.id, memory.type]);
 
+  const effectiveAuthor = memory.authorName?.trim() || senderName;
+
   if (memory.type === "note") {
     return (
       <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_center,#241C1B_0%,#161211_80%)] p-8">
@@ -70,7 +72,7 @@ export function VisorCuadro({
           </p>
           <div className="mt-10 flex items-center justify-between text-sm text-ink-muted">
             <span>{formatNoteDate(memory.createdAt)}</span>
-            <span className="font-serif text-2xl italic text-accent">— {senderName}</span>
+            <span className="font-serif text-2xl italic text-accent">— {effectiveAuthor}</span>
           </div>
         </article>
       </div>
@@ -80,7 +82,14 @@ export function VisorCuadro({
   const mediaUrl = memory.mediaKey ? `${r2PublicUrl}/${memory.mediaKey}` : "";
   const thumbUrl = memory.thumbKey ? `${r2PublicUrl}/${memory.thumbKey}` : null;
   const isPortrait = Boolean(memory.width && memory.height && memory.height > memory.width);
-  const metaLine = [memory.location, formatMemoryMetaDate(memory.createdAt)].filter(Boolean).join(" · ");
+  const showAuthorInMeta = Boolean(memory.authorName?.trim() && memory.authorName.trim() !== senderName);
+  const metaLine = [
+    showAuthorInMeta ? memory.authorName?.trim() : null,
+    memory.location,
+    formatMemoryMetaDate(memory.createdAt),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-canvas">

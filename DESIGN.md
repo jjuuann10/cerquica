@@ -118,9 +118,12 @@ Pensado para padres, madres y abuelos. Debe ser imposible perderse:
 - **Galería (`GaleriaMarco.tsx`) y Modo Noche (`ModoNoche.tsx`):** filtros táctiles grandes agrupados por mes y modo noche ultra-tenue con opción de despertar temporalmente.
 
 ### 6.2 Modo Emisor (`/enviar` — PWA móvil vertical)
-Pensado para enviar un recuerdo en menos de 10 segundos con el pulgar (`EnviarClient.tsx` — Stitch `Cerquica - Modo Emisor`):
-- **Cabecera:** `<CerquicaIsotipo />` + `<CerquicaWordmark as="h1" />` + píldora dorada `Marco activo` (si el marco ha reportado actividad) + subtítulo *«Enviando desde {ciudad} a {casa}»* + accesos rápidos `Ver marco` y cierre de sesión.
-- **Banner afectivo:** si existe una reacción reciente `miss_you` desde casa, mostrar justo debajo de la cabecera una franja compacta teñida en terracota (`border-accent/30 bg-accent/12`) con *«{Familiar} tocó "Te echo de menos"»*.
+Pensado para enviar un recuerdo en menos de 10 segundos con el pulgar (`EnviarClient.tsx` — Stitch `Cerquica - Modo Emisor` y pantalla aprobada para la pestaña **Marco**):
+- **Cabecera limpia:** `<CerquicaIsotipo />` + `<CerquicaWordmark as="h1" />` + píldora dorada `Marco activo` (si el marco ha reportado actividad) + subtítulo *«Enviando desde {ciudad} a {casa}»* + botón circular de cierre de sesión (sin píldora `Ver marco` en la cabecera ni banner de abrazos recibidos).
+- **Pestaña «Marco» compacta en 2 niveles (sin scroll infinito):**
+  - Tarjeta superior **`MARCO ACTIVO`** con el nombre del marco seleccionado, píldoras rápidas de cambio cuando el usuario pertenece a 2 o más Hogares, cajón desplegable `+ Gestionar` (renombrar/eliminar/crear Hogar con formulario BYO-R2) y botón ancho **`Ver marco`** situado justo debajo enlazando a `/marco?frameId=<activeFrameId>`.
+  - Banner rápido de recuerdo fijado (*«Fijado en el marco»* + *«Volver al carrusel»*) visible solo para `owner` cuando el marco está fijado.
+  - 4 botones táctiles de acceso a subvistas dedicadas con barra superior **`← Volver`**: **Estado del marco** (estado, enlace de tablet, recarga remota, push y miembros/invitación del Hogar), **Ajustes del marco** (`owner`), **Respaldo y espacio en R2** (`owner`) y **Recuerdos enviados (`n`)** (buscador integrado directo + lista filtrada + modal de edición).
 - **Navegación inferior:** dock flotante en forma de píldora (`rounded-full border-paper/12 bg-[#1e1817]/95 backdrop-blur-md`) con 3 pestañas: **`Subir`**, **`Nota`** y **`Marco`** (la pestaña activa en píldora `bg-accent text-paper`).
 
 ---

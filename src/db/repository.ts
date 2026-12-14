@@ -1,11 +1,46 @@
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { CerquicaDb } from "./index";
-import { DEFAULT_FRAME_ID, frames, frameSettings, memories, pushSubscriptions, reactions } from "./schema";
+import {
+  DEFAULT_FRAME_ID,
+  frames,
+  frameSettings,
+  homeMembers,
+  memories,
+  pushSubscriptions,
+  reactions,
+  users,
+} from "./schema";
+
+export type HomeRole = "owner" | "member";
+
+export interface UserRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  isInstanceAdmin: boolean;
+  createdAt: string;
+}
+
+export interface HomeMemberRecord {
+  id: string;
+  frameId: string;
+  userId: string;
+  role: HomeRole;
+  createdAt: string;
+}
+
+export interface HomeMemberWithUser extends HomeMemberRecord {
+  username: string;
+  displayName: string;
+}
 
 export interface FrameRecord {
   id: string;
   name: string;
   pairCode: string;
+  inviteCode?: string | null;
+  r2ConfigEnc?: string | null;
   isDefault: boolean;
   createdAt: string;
 }
@@ -13,6 +48,8 @@ export interface FrameRecord {
 export interface MemoryRecord {
   id: string;
   frameId?: string;
+  authorUserId?: string | null;
+  authorName?: string | null;
   type: "photo" | "video" | "note";
   caption: string | null;
   location: string | null;
@@ -32,6 +69,8 @@ export interface MemoryRecord {
 
 export interface NewMemoryInput {
   frameId?: string;
+  authorUserId?: string | null;
+  authorName?: string | null;
   type: "photo" | "video" | "note";
   caption?: string | null;
   location?: string | null;
@@ -90,6 +129,7 @@ export type UpdateSettingsInput = Partial<
 
 export interface PushSubscriptionRecord {
   id: string;
+  userId?: string | null;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -98,6 +138,30 @@ export interface PushSubscriptionRecord {
 }
 
 export interface CerquicaRepository {
+  // Users & Memberships
+  countUsers(): Promise<number>;
+  getUserById(id: string): Promise<UserRecord | null>;
+  getUserByUsername(username: string): Promise<UserRecord | null>;
+  getInstanceAdmin(): Promise<UserRecord | null>;
+  createUser(input: {
+    username: string;
+    displayName: string;
+    passwordHash: string;
+    isInstanceAdmin?: boolean;
+  }): Promise<UserRecord>;
+  claimExistingDataForAdmin(adminUserId: string): Promise<void>;
+
+  listFramesForUser(userId: string): Promise<Array<FrameRecord & { role: HomeRole }>>;
+  getMembership(frameId: string, userId: string): Promise<HomeMemberRecord | null>;
+  listFrameMembers(frameId: string): Promise<HomeMemberWithUser[]>;
+  addHomeMember(frameId: string, userId: string, role?: HomeRole): Promise<HomeMemberRecord>;
+  removeHomeMember(frameId: string, userId: string): Promise<boolean>;
+  findFrameByInviteCode(inviteCode: string): Promise<FrameRecord | null>;
+  regenerateInviteCode(frameId: string): Promise<string | null>;
+  updateFrameR2Config(frameId: string, r2ConfigEnc: string | null): Promise<FrameRecord | null>;
+  findFrameForMediaKey(key: string): Promise<FrameRecord | null>;
+
+  // Frames
   listFrames(): Promise<FrameRecord[]>;
   getDefaultFrame(): Promise<FrameRecord>;
   getFrameById(frameId: string): Promise<FrameRecord | null>;
@@ -106,11 +170,16 @@ export interface CerquicaRepository {
     name: string;
     recipientLabel?: string;
     pairCode?: string;
+    inviteCode?: string;
+    r2ConfigEnc?: string | null;
+    ownerUserId?: string;
+    ownerDisplayName?: string;
     copyFromFrameId?: string;
   }): Promise<{ frame: FrameRecord; settings: FrameSettingsRecord }>;
   renameFrame(frameId: string, name: string): Promise<FrameRecord | null>;
   deleteFrame(frameId: string): Promise<{ deleted: boolean; orphanMediaKeys: string[] }>;
 
+  // Settings
   getSettings(frameId?: string): Promise<FrameSettingsRecord>;
   updateSettings(
     patch: UpdateSettingsInput,
@@ -118,6 +187,7 @@ export interface CerquicaRepository {
   ): Promise<FrameSettingsRecord>;
   triggerRemoteReload(frameId?: string): Promise<{ syncVersion: number; reloadNonce: number }>;
 
+  // Memories
   listMemories(frameId?: string): Promise<MemoryRecord[]>;
   listAllMemories(): Promise<MemoryRecord[]>;
   getMemoryById(id: string): Promise<MemoryRecord | null>;
@@ -140,6 +210,7 @@ export interface CerquicaRepository {
   countMediaKeyReferences(key: string): Promise<number>;
   frameOwnsMediaKey(frameId: string, key: string): Promise<boolean>;
 
+  // Frame interactions & push
   markMemorySeen(id: string): Promise<MemoryRecord | null>;
   markWelcomeOpened(frameId?: string): Promise<FrameSettingsRecord>;
   touchFrameLastSeen(frameId?: string): Promise<void>;
@@ -151,19 +222,30 @@ export interface CerquicaRepository {
   }): Promise<ReactionRecord>;
   listRecentReactions(limit?: number, frameId?: string): Promise<ReactionRecord[]>;
   tryClaimPushSlot(cooldownSeconds: number, now?: Date, frameId?: string): Promise<boolean>;
-  upsertPushSubscription(sub: { endpoint: string; p256dh: string; auth: string; userAgent?: string | null }): Promise<void>;
+  upsertPushSubscription(sub: {
+    userId?: string | null;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userAgent?: string | null;
+  }): Promise<void>;
   deletePushSubscription(endpoint: string): Promise<void>;
-  listPushSubscriptions(): Promise<PushSubscriptionRecord[]>;
+  listPushSubscriptions(userId?: string | null): Promise<PushSubscriptionRecord[]>;
+  listPushSubscriptionsForFrame(frameId: string): Promise<PushSubscriptionRecord[]>;
 }
 
 const DEFAULT_WELCOME_LETTER =
   "A partir de hoy, esta es vuestra ventana a mi viaje. Cada vez que miréis el marco, estaré un poco más cerquica.";
 
-function generatePairCode(): string {
+function generateCode(prefix: string): string {
   const bytes = new Uint8Array(4);
   crypto.getRandomValues(bytes);
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-  return `CERQ-${hex}`;
+  return `${prefix}-${hex}`;
+}
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
 }
 
 function toIso(value: Date | string | null | undefined): string | null {
@@ -171,11 +253,34 @@ function toIso(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function mapUserRow(row: typeof users.$inferSelect): UserRecord {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.displayName,
+    passwordHash: row.passwordHash,
+    isInstanceAdmin: row.isInstanceAdmin,
+    createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
+  };
+}
+
+function mapMemberRow(row: typeof homeMembers.$inferSelect): HomeMemberRecord {
+  return {
+    id: row.id,
+    frameId: row.frameId,
+    userId: row.userId,
+    role: row.role,
+    createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
+  };
+}
+
 function mapFrameRow(row: typeof frames.$inferSelect): FrameRecord {
   return {
     id: row.id,
     name: row.name,
     pairCode: row.pairCode,
+    inviteCode: row.inviteCode ?? null,
+    r2ConfigEnc: row.r2ConfigEnc ?? null,
     isDefault: row.isDefault,
     createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
   };
@@ -185,6 +290,8 @@ function mapMemoryRow(row: typeof memories.$inferSelect): MemoryRecord {
   return {
     id: row.id,
     frameId: row.frameId,
+    authorUserId: row.authorUserId ?? null,
+    authorName: row.authorName ?? null,
     type: row.type,
     caption: row.caption ?? null,
     location: row.location ?? null,
@@ -232,6 +339,18 @@ function mapSettingsRow(row: typeof frameSettings.$inferSelect): FrameSettingsRe
   };
 }
 
+function mapSubRow(row: typeof pushSubscriptions.$inferSelect): PushSubscriptionRecord {
+  return {
+    id: row.id,
+    userId: row.userId ?? null,
+    endpoint: row.endpoint,
+    p256dh: row.p256dh,
+    auth: row.auth,
+    userAgent: row.userAgent ?? null,
+    createdAt: toIso(row.createdAt) ?? new Date().toISOString(),
+  };
+}
+
 export function createDbRepository(db: CerquicaDb): CerquicaRepository {
   async function ensureDefaultFrame(): Promise<FrameRecord> {
     const existing = await db.select().from(frames).where(eq(frames.id, DEFAULT_FRAME_ID)).limit(1);
@@ -246,6 +365,7 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
         id: DEFAULT_FRAME_ID,
         name: "Casa",
         pairCode: "default",
+        inviteCode: generateCode("JOIN"),
         isDefault: true,
       })
       .onConflictDoNothing()
@@ -294,6 +414,162 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
   }
 
   return {
+    async countUsers() {
+      const rows = await db.select({ count: sql<number>`count(*)::int` }).from(users);
+      return Number(rows[0]?.count ?? 0);
+    },
+
+    async getUserById(id) {
+      const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
+      return rows[0] ? mapUserRow(rows[0]) : null;
+    },
+
+    async getUserByUsername(username) {
+      const clean = normalizeUsername(username);
+      if (!clean) return null;
+      const rows = await db.select().from(users).where(eq(users.username, clean)).limit(1);
+      return rows[0] ? mapUserRow(rows[0]) : null;
+    },
+
+    async getInstanceAdmin() {
+      const rows = await db.select().from(users).where(eq(users.isInstanceAdmin, true)).limit(1);
+      return rows[0] ? mapUserRow(rows[0]) : null;
+    },
+
+    async createUser(input) {
+      const rows = await db
+        .insert(users)
+        .values({
+          username: normalizeUsername(input.username),
+          displayName: input.displayName.trim(),
+          passwordHash: input.passwordHash,
+          isInstanceAdmin: input.isInstanceAdmin ?? false,
+        })
+        .returning();
+      return mapUserRow(rows[0]);
+    },
+
+    async claimExistingDataForAdmin(adminUserId) {
+      await ensureDefaultFrame();
+      const allFrames = await db.select().from(frames);
+      for (const f of allFrames) {
+        await db
+          .insert(homeMembers)
+          .values({
+            frameId: f.id,
+            userId: adminUserId,
+            role: "owner",
+          })
+          .onConflictDoNothing();
+      }
+      await db
+        .update(pushSubscriptions)
+        .set({ userId: adminUserId })
+        .where(isNull(pushSubscriptions.userId));
+    },
+
+    async listFramesForUser(userId) {
+      const rows = await db
+        .select({
+          frame: frames,
+          role: homeMembers.role,
+        })
+        .from(homeMembers)
+        .innerJoin(frames, eq(homeMembers.frameId, frames.id))
+        .where(eq(homeMembers.userId, userId))
+        .orderBy(desc(frames.isDefault), asc(frames.createdAt));
+
+      return rows.map((r) => ({
+        ...mapFrameRow(r.frame),
+        role: r.role,
+      }));
+    },
+
+    async getMembership(frameId, userId) {
+      const rows = await db
+        .select()
+        .from(homeMembers)
+        .where(and(eq(homeMembers.frameId, frameId), eq(homeMembers.userId, userId)))
+        .limit(1);
+      return rows[0] ? mapMemberRow(rows[0]) : null;
+    },
+
+    async listFrameMembers(frameId) {
+      const rows = await db
+        .select({
+          member: homeMembers,
+          username: users.username,
+          displayName: users.displayName,
+        })
+        .from(homeMembers)
+        .innerJoin(users, eq(homeMembers.userId, users.id))
+        .where(eq(homeMembers.frameId, frameId))
+        .orderBy(asc(homeMembers.createdAt));
+
+      return rows.map((r) => ({
+        ...mapMemberRow(r.member),
+        username: r.username,
+        displayName: r.displayName,
+      }));
+    },
+
+    async addHomeMember(frameId, userId, role = "member") {
+      const existing = await this.getMembership(frameId, userId);
+      if (existing) return existing;
+      const rows = await db
+        .insert(homeMembers)
+        .values({ frameId, userId, role })
+        .onConflictDoNothing()
+        .returning();
+      if (rows[0]) return mapMemberRow(rows[0]);
+      const retry = await this.getMembership(frameId, userId);
+      return retry!;
+    },
+
+    async removeHomeMember(frameId, userId) {
+      const rows = await db
+        .delete(homeMembers)
+        .where(and(eq(homeMembers.frameId, frameId), eq(homeMembers.userId, userId)))
+        .returning({ id: homeMembers.id });
+      return rows.length > 0;
+    },
+
+    async findFrameByInviteCode(inviteCode) {
+      const clean = inviteCode.trim();
+      if (!clean) return null;
+      const rows = await db.select().from(frames).where(eq(frames.inviteCode, clean)).limit(1);
+      return rows[0] ? mapFrameRow(rows[0]) : null;
+    },
+
+    async regenerateInviteCode(frameId) {
+      const nextCode = generateCode("JOIN");
+      const rows = await db
+        .update(frames)
+        .set({ inviteCode: nextCode })
+        .where(eq(frames.id, frameId))
+        .returning({ inviteCode: frames.inviteCode });
+      return rows[0]?.inviteCode ?? null;
+    },
+
+    async updateFrameR2Config(frameId, r2ConfigEnc) {
+      const rows = await db
+        .update(frames)
+        .set({ r2ConfigEnc })
+        .where(eq(frames.id, frameId))
+        .returning();
+      return rows[0] ? mapFrameRow(rows[0]) : null;
+    },
+
+    async findFrameForMediaKey(key) {
+      const rows = await db
+        .select({ frame: frames })
+        .from(memories)
+        .innerJoin(frames, eq(memories.frameId, frames.id))
+        .where(or(eq(memories.mediaKey, key), eq(memories.thumbKey, key)))
+        .limit(1);
+      return rows[0] ? mapFrameRow(rows[0].frame) : null;
+    },
+
     async listFrames() {
       await ensureDefaultFrame();
       const rows = await db
@@ -323,38 +599,57 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
     async createFrame(input) {
       await ensureDefaultFrame();
       const name = input.name.trim() || "Nuevo marco";
-      const pairCode = (input.pairCode?.trim() || generatePairCode());
+      const pairCode = input.pairCode?.trim() || generateCode("CERQ");
+      const inviteCode = input.inviteCode?.trim() || generateCode("JOIN");
       const created = await db
         .insert(frames)
         .values({
           name,
           pairCode,
+          inviteCode,
+          r2ConfigEnc: input.r2ConfigEnc ?? null,
           isDefault: false,
         })
         .returning();
       const frame = mapFrameRow(created[0]);
 
-      const sourceSettings = await ensureSettings(input.copyFromFrameId ?? DEFAULT_FRAME_ID);
+      if (input.ownerUserId) {
+        await db
+          .insert(homeMembers)
+          .values({
+            frameId: frame.id,
+            userId: input.ownerUserId,
+            role: "owner",
+          })
+          .onConflictDoNothing();
+      }
+
+      const sourceSettings = input.copyFromFrameId
+        ? await ensureSettings(input.copyFromFrameId)
+        : !input.r2ConfigEnc
+          ? await ensureSettings(DEFAULT_FRAME_ID)
+          : null;
+
       const settingsRows = await db
         .insert(frameSettings)
         .values({
           frameId: frame.id,
-          senderName: sourceSettings.senderName,
+          senderName: input.ownerDisplayName?.trim() || sourceSettings?.senderName || "Tu persona",
           recipientLabel: input.recipientLabel?.trim() || name,
           familyMembers: [],
           setupCompleted: true,
           albumMode: "slideshow",
           pinnedMemoryId: null,
-          slideshowIntervalSec: sourceSettings.slideshowIntervalSec,
-          returnDate: sourceSettings.returnDate,
-          erasmusCity: sourceSettings.erasmusCity,
-          erasmusLat: sourceSettings.erasmusLat,
-          erasmusLon: sourceSettings.erasmusLon,
-          homeCity: sourceSettings.homeCity,
-          homeLat: sourceSettings.homeLat,
-          homeLon: sourceSettings.homeLon,
-          nightStart: sourceSettings.nightStart,
-          nightEnd: sourceSettings.nightEnd,
+          slideshowIntervalSec: sourceSettings?.slideshowIntervalSec ?? 25,
+          returnDate: sourceSettings?.returnDate ?? null,
+          erasmusCity: sourceSettings?.erasmusCity ?? "Erasmus",
+          erasmusLat: sourceSettings?.erasmusLat ?? null,
+          erasmusLon: sourceSettings?.erasmusLon ?? null,
+          homeCity: sourceSettings?.homeCity ?? null,
+          homeLat: sourceSettings?.homeLat ?? null,
+          homeLon: sourceSettings?.homeLon ?? null,
+          nightStart: sourceSettings?.nightStart ?? "23:00",
+          nightEnd: sourceSettings?.nightEnd ?? "08:00",
           welcomeLetter: DEFAULT_WELCOME_LETTER,
           welcomeOpenedAt: null,
           reloadNonce: 0,
@@ -485,6 +780,8 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
         .insert(memories)
         .values({
           frameId,
+          authorUserId: input.authorUserId ?? null,
+          authorName: input.authorName ?? null,
           type: input.type,
           caption: input.caption ?? null,
           location: input.location ?? null,
@@ -637,6 +934,7 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       await db
         .insert(pushSubscriptions)
         .values({
+          userId: sub.userId ?? null,
           endpoint: sub.endpoint,
           p256dh: sub.p256dh,
           auth: sub.auth,
@@ -644,7 +942,12 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
         })
         .onConflictDoUpdate({
           target: pushSubscriptions.endpoint,
-          set: { p256dh: sub.p256dh, auth: sub.auth, userAgent: sub.userAgent ?? null },
+          set: {
+            userId: sub.userId ?? null,
+            p256dh: sub.p256dh,
+            auth: sub.auth,
+            userAgent: sub.userAgent ?? null,
+          },
         });
     },
 
@@ -652,16 +955,39 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
     },
 
-    async listPushSubscriptions() {
+    async listPushSubscriptions(userId) {
+      if (userId) {
+        const rows = await db
+          .select()
+          .from(pushSubscriptions)
+          .where(eq(pushSubscriptions.userId, userId));
+        return rows.map(mapSubRow);
+      }
       const rows = await db.select().from(pushSubscriptions);
-      return rows.map((r) => ({
-        id: r.id,
-        endpoint: r.endpoint,
-        p256dh: r.p256dh,
-        auth: r.auth,
-        userAgent: r.userAgent ?? null,
-        createdAt: toIso(r.createdAt) ?? new Date().toISOString(),
-      }));
+      return rows.map(mapSubRow);
+    },
+
+    async listPushSubscriptionsForFrame(frameId) {
+      const members = await db
+        .select({ userId: homeMembers.userId })
+        .from(homeMembers)
+        .where(eq(homeMembers.frameId, frameId));
+      const userIds = members.map((m) => m.userId);
+
+      if (userIds.length === 0) {
+        if (frameId === DEFAULT_FRAME_ID) {
+          const rows = await db.select().from(pushSubscriptions);
+          return rows.map(mapSubRow);
+        }
+        return [];
+      }
+
+      const condition =
+        frameId === DEFAULT_FRAME_ID
+          ? or(inArray(pushSubscriptions.userId, userIds), isNull(pushSubscriptions.userId))
+          : inArray(pushSubscriptions.userId, userIds);
+      const rows = await db.select().from(pushSubscriptions).where(condition);
+      return rows.map(mapSubRow);
     },
   };
 }
@@ -697,11 +1023,15 @@ function makeDefaultSettings(frameId: string, overrides: Partial<FrameSettingsRe
 }
 
 export function createInMemoryRepository(): CerquicaRepository {
+  const userList: UserRecord[] = [];
+  const memberList: HomeMemberRecord[] = [];
   const frameList: FrameRecord[] = [
     {
       id: DEFAULT_FRAME_ID,
       name: "Casa",
       pairCode: "default",
+      inviteCode: generateCode("JOIN"),
+      r2ConfigEnc: null,
       isDefault: true,
       createdAt: new Date().toISOString(),
     },
@@ -722,6 +1052,135 @@ export function createInMemoryRepository(): CerquicaRepository {
   }
 
   return {
+    async countUsers() {
+      return userList.length;
+    },
+
+    async getUserById(id) {
+      const found = userList.find((u) => u.id === id);
+      return found ? { ...found } : null;
+    },
+
+    async getUserByUsername(username) {
+      const clean = normalizeUsername(username);
+      const found = userList.find((u) => u.username === clean);
+      return found ? { ...found } : null;
+    },
+
+    async getInstanceAdmin() {
+      const found = userList.find((u) => u.isInstanceAdmin);
+      return found ? { ...found } : null;
+    },
+
+    async createUser(input) {
+      const clean = normalizeUsername(input.username);
+      if (userList.some((u) => u.username === clean)) {
+        throw new Error("El nombre de usuario ya existe");
+      }
+      const user: UserRecord = {
+        id: crypto.randomUUID(),
+        username: clean,
+        displayName: input.displayName.trim(),
+        passwordHash: input.passwordHash,
+        isInstanceAdmin: input.isInstanceAdmin ?? false,
+        createdAt: new Date().toISOString(),
+      };
+      userList.push(user);
+      return { ...user };
+    },
+
+    async claimExistingDataForAdmin(adminUserId) {
+      for (const f of frameList) {
+        if (!memberList.some((m) => m.frameId === f.id && m.userId === adminUserId)) {
+          memberList.push({
+            id: crypto.randomUUID(),
+            frameId: f.id,
+            userId: adminUserId,
+            role: "owner",
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+      for (const sub of subMap.values()) {
+        if (!sub.userId) sub.userId = adminUserId;
+      }
+    },
+
+    async listFramesForUser(userId) {
+      const userMemberships = memberList.filter((m) => m.userId === userId);
+      const roleByFrame = new Map(userMemberships.map((m) => [m.frameId, m.role]));
+      return frameList
+        .filter((f) => roleByFrame.has(f.id))
+        .map((f) => ({ ...f, role: roleByFrame.get(f.id)! }));
+    },
+
+    async getMembership(frameId, userId) {
+      const found = memberList.find((m) => m.frameId === frameId && m.userId === userId);
+      return found ? { ...found } : null;
+    },
+
+    async listFrameMembers(frameId) {
+      return memberList
+        .filter((m) => m.frameId === frameId)
+        .map((m) => {
+          const u = userList.find((x) => x.id === m.userId);
+          return {
+            ...m,
+            username: u?.username ?? "usuario",
+            displayName: u?.displayName ?? "Usuario",
+          };
+        });
+    },
+
+    async addHomeMember(frameId, userId, role = "member") {
+      const existing = memberList.find((m) => m.frameId === frameId && m.userId === userId);
+      if (existing) return { ...existing };
+      const record: HomeMemberRecord = {
+        id: crypto.randomUUID(),
+        frameId,
+        userId,
+        role,
+        createdAt: new Date().toISOString(),
+      };
+      memberList.push(record);
+      return { ...record };
+    },
+
+    async removeHomeMember(frameId, userId) {
+      const idx = memberList.findIndex((m) => m.frameId === frameId && m.userId === userId);
+      if (idx === -1) return false;
+      memberList.splice(idx, 1);
+      return true;
+    },
+
+    async findFrameByInviteCode(inviteCode) {
+      const clean = inviteCode.trim();
+      if (!clean) return null;
+      const found = frameList.find((f) => f.inviteCode === clean);
+      return found ? { ...found } : null;
+    },
+
+    async regenerateInviteCode(frameId) {
+      const frame = frameList.find((f) => f.id === frameId);
+      if (!frame) return null;
+      frame.inviteCode = generateCode("JOIN");
+      return frame.inviteCode;
+    },
+
+    async updateFrameR2Config(frameId, r2ConfigEnc) {
+      const frame = frameList.find((f) => f.id === frameId);
+      if (!frame) return null;
+      frame.r2ConfigEnc = r2ConfigEnc;
+      return { ...frame };
+    },
+
+    async findFrameForMediaKey(key) {
+      const mem = memoryList.find((m) => m.mediaKey === key || m.thumbKey === key);
+      if (!mem) return null;
+      const frame = frameList.find((f) => f.id === (mem.frameId ?? DEFAULT_FRAME_ID));
+      return frame ? { ...frame } : null;
+    },
+
     async listFrames() {
       return frameList.map((f) => ({ ...f }));
     },
@@ -748,27 +1207,45 @@ export function createInMemoryRepository(): CerquicaRepository {
       const frame: FrameRecord = {
         id: crypto.randomUUID(),
         name,
-        pairCode: input.pairCode?.trim() || generatePairCode(),
+        pairCode: input.pairCode?.trim() || generateCode("CERQ"),
+        inviteCode: input.inviteCode?.trim() || generateCode("JOIN"),
+        r2ConfigEnc: input.r2ConfigEnc ?? null,
         isDefault: false,
         createdAt: new Date().toISOString(),
       };
       frameList.push(frame);
-      const source = getOrCreateSettings(input.copyFromFrameId ?? DEFAULT_FRAME_ID);
+
+      if (input.ownerUserId) {
+        memberList.push({
+          id: crypto.randomUUID(),
+          frameId: frame.id,
+          userId: input.ownerUserId,
+          role: "owner",
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      const source = input.copyFromFrameId
+        ? getOrCreateSettings(input.copyFromFrameId)
+        : !input.r2ConfigEnc
+          ? getOrCreateSettings(DEFAULT_FRAME_ID)
+          : null;
+
       const settings = makeDefaultSettings(frame.id, {
-        senderName: source.senderName,
+        senderName: input.ownerDisplayName?.trim() || source?.senderName || "Tu persona",
         recipientLabel: input.recipientLabel?.trim() || name,
         familyMembers: [],
         setupCompleted: true,
-        slideshowIntervalSec: source.slideshowIntervalSec,
-        returnDate: source.returnDate,
-        erasmusCity: source.erasmusCity,
-        erasmusLat: source.erasmusLat,
-        erasmusLon: source.erasmusLon,
-        homeCity: source.homeCity,
-        homeLat: source.homeLat,
-        homeLon: source.homeLon,
-        nightStart: source.nightStart,
-        nightEnd: source.nightEnd,
+        slideshowIntervalSec: source?.slideshowIntervalSec ?? 25,
+        returnDate: source?.returnDate ?? null,
+        erasmusCity: source?.erasmusCity ?? "Erasmus",
+        erasmusLat: source?.erasmusLat ?? null,
+        erasmusLon: source?.erasmusLon ?? null,
+        homeCity: source?.homeCity ?? null,
+        homeLat: source?.homeLat ?? null,
+        homeLon: source?.homeLon ?? null,
+        nightStart: source?.nightStart ?? "23:00",
+        nightEnd: source?.nightEnd ?? "08:00",
       });
       settingsMap.set(frame.id, settings);
       return { frame: { ...frame }, settings: { ...settings, familyMembers: [...settings.familyMembers] } };
@@ -801,6 +1278,9 @@ export function createInMemoryRepository(): CerquicaRepository {
         if ((reactionList[i].frameId ?? DEFAULT_FRAME_ID) === frameId) {
           reactionList.splice(i, 1);
         }
+      }
+      for (let i = memberList.length - 1; i >= 0; i--) {
+        if (memberList[i].frameId === frameId) memberList.splice(i, 1);
       }
       settingsMap.delete(frameId);
       frameList.splice(idx, 1);
@@ -866,6 +1346,8 @@ export function createInMemoryRepository(): CerquicaRepository {
       const memory: MemoryRecord = {
         id: crypto.randomUUID(),
         frameId,
+        authorUserId: input.authorUserId ?? null,
+        authorName: input.authorName ?? null,
         type: input.type,
         caption: input.caption ?? null,
         location: input.location ?? null,
@@ -990,6 +1472,7 @@ export function createInMemoryRepository(): CerquicaRepository {
       const existing = subMap.get(sub.endpoint);
       subMap.set(sub.endpoint, {
         id: existing?.id ?? crypto.randomUUID(),
+        userId: sub.userId ?? existing?.userId ?? null,
         endpoint: sub.endpoint,
         p256dh: sub.p256dh,
         auth: sub.auth,
@@ -1002,8 +1485,21 @@ export function createInMemoryRepository(): CerquicaRepository {
       subMap.delete(endpoint);
     },
 
-    async listPushSubscriptions() {
-      return Array.from(subMap.values()).map((s) => ({ ...s }));
+    async listPushSubscriptions(userId) {
+      const all = Array.from(subMap.values());
+      const filtered = userId ? all.filter((s) => s.userId === userId) : all;
+      return filtered.map((s) => ({ ...s }));
+    },
+
+    async listPushSubscriptionsForFrame(frameId) {
+      const memberUserIds = new Set(memberList.filter((m) => m.frameId === frameId).map((m) => m.userId));
+      const all = Array.from(subMap.values());
+      if (memberUserIds.size === 0) {
+        return frameId === DEFAULT_FRAME_ID ? all.map((s) => ({ ...s })) : [];
+      }
+      return all
+        .filter((s) => (s.userId ? memberUserIds.has(s.userId) : frameId === DEFAULT_FRAME_ID))
+        .map((s) => ({ ...s }));
     },
   };
 }
