@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 140" fill="none" role="img" aria-label="cerquica">
+  <!-- Warm paper background (optional standalone lockup) -->
+  <rect width="420" height="140" rx="20" fill="#fbf6ee" />
+
+  <!-- Thin brass gold viewfinder corner brackets -->
+  <g stroke="#d4a359" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M 38 42 V 26 H 58" />
+    <path d="M 382 42 V 26 H 362" />
+    <path d="M 38 98 V 114 H 58" />
+    <path d="M 382 98 V 114 H 362" />
+  </g>
+
+  <!-- Editorial serif italic wordmark with dotless i -->
+  <text
+    x="210"
+    y="86"
+    text-anchor="middle"
+    fill="#3b2a2e"
+    font-family="Fraunces, Georgia, 'Times New Roman', serif"
+    font-style="italic"
+    font-weight="500"
+    font-size="62"
+    letter-spacing="-0.015em"
+  >cerquıca</text>
+
+  <!-- Terracotta rose heart dot above the dotless i -->
+  <path
+    d="M 267.0 47.0
+       C 267.0 44.0, 262.9 42.0, 260.9 44.4
+       C 258.9 42.0, 254.8 44.0, 254.8 47.0
+       C 254.8 50.6, 260.9 54.4, 260.9 54.4
+       C 260.9 54.4, 267.0 50.6, 267.0 47.0 Z"
+    fill="#c8636b"
+  />
+</svg>

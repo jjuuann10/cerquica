@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Check, Gift, MapPin, Sparkles } from "lucide-react";
+import { CerquicaWordmark } from "@/components/CerquicaBrand";
 import type { MemoryRecord } from "@/db/repository";
 
 interface RegaloPendienteProps {
@@ -78,6 +79,10 @@ export function RegaloPendiente({
             Toca para abrir
           </span>
         </button>
+
+        <div className="pointer-events-none fixed bottom-6 inset-x-0 flex justify-center">
+          <CerquicaWordmark size="sm" className="opacity-55" />
+        </div>
       </div>
     );
   }

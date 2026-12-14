@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Frame, ImagePlus, LogOut, PenLine } from "lucide-react";
+import { Frame, Heart, ImagePlus, LogOut, PenLine } from "lucide-react";
+import { CerquicaIsotipo, CerquicaWordmark } from "@/components/CerquicaBrand";
 import type { FrameSettingsRecord, MemoryRecord, ReactionRecord } from "@/db/repository";
 import { getRecentLocations } from "@/lib/globe-logic";
 import { FormularioMedia } from "./components/FormularioMedia";
@@ -78,8 +79,10 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
 
   if (loading || !settings) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas text-paper/65">
-        <p className="font-serif text-2xl italic">Cargando Cerquica…</p>
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-canvas text-paper/75">
+        <CerquicaIsotipo className="h-16 w-16 animate-soft-pulse" />
+        <CerquicaWordmark size="lg" brackets />
+        <p className="text-sm text-paper/55">Cargando tu ventana con casa…</p>
       </div>
     );
   }
@@ -94,20 +97,34 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
     );
   }
 
+  const latestMissYou = reactions.find((r) => r.kind === "miss_you") ?? null;
+  const frameActive = Boolean(settings.lastSeenFrameAt);
+
   return (
-    <div className="mx-auto flex min-h-dvh max-w-lg flex-col bg-canvas pb-24 text-paper">
+    <div className="mx-auto flex min-h-dvh max-w-lg flex-col bg-canvas pb-28 text-paper">
       {/* Header */}
       <header className="flex items-center justify-between border-b border-paper/10 px-5 py-4">
-        <div>
-          <h1 className="font-serif text-2xl italic text-paper">Cerquica</h1>
-          <p className="text-xs text-paper/60">
-            Enviando desde {settings.erasmusCity} a {settings.recipientLabel}
-          </p>
+        <div className="flex items-center gap-3">
+          <CerquicaIsotipo className="h-10 w-10 shrink-0 rounded-xl shadow-md" />
+          <div>
+            <div className="flex items-center gap-2">
+              <CerquicaWordmark as="h1" size="md" />
+              {frameActive && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-paper/10 bg-[#221a1a] px-2.5 py-0.5 text-[11px] font-medium text-paper/80">
+                  <span className="h-1.5 w-1.5 rounded-full bg-gold" />
+                  Marco activo
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-paper/60">
+              Enviando desde {settings.erasmusCity} a {settings.recipientLabel}
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <a
             href="/marco"
-            className="rounded-full bg-paper/10 px-3.5 py-1.5 text-xs font-medium text-paper/85 hover:bg-paper/20"
+            className="rounded-full border border-paper/10 bg-paper/10 px-3.5 py-1.5 text-xs font-medium text-paper/90 transition hover:bg-paper/20"
           >
             Ver marco
           </a>
@@ -115,12 +132,34 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
             type="button"
             onClick={() => void handleLogout()}
             aria-label="Cerrar sesión"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper/75 hover:bg-paper/20"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-paper/10 bg-paper/10 text-paper/75 transition hover:bg-paper/20"
           >
             <LogOut className="h-4 w-4" />
           </button>
         </div>
       </header>
+
+      {/* Compact affectionate reaction banner from home (Stitch layout) */}
+      {latestMissYou && (
+        <div className="px-5 pt-4">
+          <button
+            type="button"
+            onClick={() => setTab("frame")}
+            className="flex w-full items-center justify-between gap-2 rounded-2xl border border-accent/30 bg-accent/12 px-4 py-2.5 text-left text-xs text-paper/90 transition hover:bg-accent/18"
+          >
+            <span className="inline-flex items-center gap-2 truncate">
+              <Heart className="h-3.5 w-3.5 shrink-0 fill-accent text-accent" />
+              <span className="truncate">
+                <strong className="font-semibold text-paper">
+                  {latestMissYou.fromMember ?? settings.recipientLabel}
+                </strong>{" "}
+                tocó &ldquo;Te echo de menos&rdquo;
+              </span>
+            </span>
+            <Heart className="h-3.5 w-3.5 shrink-0 text-accent/80" />
+          </button>
+        </div>
+      )}
 
       {/* Active tab */}
       <main className="flex-1 px-5 py-6">
@@ -168,37 +207,37 @@ export function EnviarClient({ r2PublicUrl, vapidPublicKey }: EnviarClientProps)
         )}
       </main>
 
-      {/* Bottom mobile navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-paper/10 bg-[#1B1615]/95 backdrop-blur-md">
-        <div className="mx-auto grid max-w-lg grid-cols-3 px-2 py-2">
+      {/* Bottom mobile navigation (frosted pill dock from Stitch) */}
+      <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-4 pt-2">
+        <div className="pointer-events-auto mx-auto grid max-w-md grid-cols-3 gap-1.5 rounded-full border border-paper/12 bg-[#1e1817]/95 p-1.5 shadow-2xl backdrop-blur-md">
           <button
             type="button"
             onClick={() => setTab("upload")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-2 text-xs font-medium transition ${
-              tab === "upload" ? "text-accent" : "text-paper/60 hover:text-paper"
+            className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
+              tab === "upload" ? "bg-accent text-paper shadow" : "text-paper/65 hover:text-paper"
             }`}
           >
-            <ImagePlus className="h-5 w-5" />
+            <ImagePlus className="h-4 w-4" />
             <span>Subir</span>
           </button>
           <button
             type="button"
             onClick={() => setTab("note")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-2 text-xs font-medium transition ${
-              tab === "note" ? "text-accent" : "text-paper/60 hover:text-paper"
+            className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
+              tab === "note" ? "bg-accent text-paper shadow" : "text-paper/65 hover:text-paper"
             }`}
           >
-            <PenLine className="h-5 w-5" />
+            <PenLine className="h-4 w-4" />
             <span>Nota</span>
           </button>
           <button
             type="button"
             onClick={() => setTab("frame")}
-            className={`flex flex-col items-center gap-1 rounded-2xl py-2 text-xs font-medium transition ${
-              tab === "frame" ? "text-accent" : "text-paper/60 hover:text-paper"
+            className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
+              tab === "frame" ? "bg-accent text-paper shadow" : "text-paper/65 hover:text-paper"
             }`}
           >
-            <Frame className="h-5 w-5" />
+            <Frame className="h-4 w-4" />
             <span>Marco</span>
           </button>
         </div>

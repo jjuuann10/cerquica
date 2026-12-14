@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" role="img" aria-label="Cerquica — Dos Polos, Un Latido">
+  <defs>
+    <clipPath id="cerquica-globe-clip">
+      <circle cx="128" cy="128" r="88" />
+    </clipPath>
+  </defs>
+
+  <!-- Warm dark walnut background -->
+  <rect width="256" height="256" rx="56" fill="#161211" />
+
+  <!-- Golden meridian & latitude globe -->
+  <g stroke="#d4a359" stroke-linecap="round" clip-path="url(#cerquica-globe-clip)">
+    <line x1="128" y1="40" x2="128" y2="216" stroke-width="3.6" />
+    <ellipse cx="128" cy="128" rx="34" ry="88" stroke-width="3.6" />
+    <ellipse cx="128" cy="128" rx="64" ry="88" stroke-width="3.6" />
+    <line x1="40" y1="128" x2="216" y2="128" stroke-width="3.6" />
+    <path d="M 46 84 Q 128 104 210 84" stroke-width="3.6" />
+    <path d="M 46 172 Q 128 152 210 172" stroke-width="3.6" />
+  </g>
+  <circle cx="128" cy="128" r="88" stroke="#d4a359" stroke-width="5" />
+
+  <!-- Subtle dark walnut halo so the heart-ribbon breathes cleanly over meridians -->
+  <path
+    d="M 74 84
+       C 62 126, 84 166, 128 144
+       C 150 132, 160 105, 144 96
+       C 134 90, 128 101, 128 109
+       C 128 101, 122 90, 112 96
+       C 96 105, 106 132, 128 144
+       C 154 158, 174 148, 184 166"
+    stroke="#161211"
+    stroke-width="13"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Flowing terracotta rose heart-path connecting both cities -->
+  <path
+    d="M 74 84
+       C 62 126, 84 166, 128 144
+       C 150 132, 160 105, 144 96
+       C 134 90, 128 101, 128 109
+       C 128 101, 122 90, 112 96
+       C 96 105, 106 132, 128 144
+       C 154 158, 174 148, 184 166"
+    stroke="#c8636b"
+    stroke-width="7.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- City pin 1 (top-left) -->
+  <circle cx="74" cy="84" r="11.5" fill="#d4a359" stroke="#161211" stroke-width="2.5" />
+  <circle cx="74" cy="84" r="6.4" fill="#fbf6ee" />
+
+  <!-- City pin 2 (bottom-right) -->
+  <circle cx="184" cy="166" r="11.5" fill="#d4a359" stroke="#161211" stroke-width="2.5" />
+  <circle cx="184" cy="166" r="6.4" fill="#fbf6ee" />
+</svg>

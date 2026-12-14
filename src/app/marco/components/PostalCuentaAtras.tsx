@@ -1,6 +1,7 @@
 "use client";
 
 import { CalendarHeart } from "lucide-react";
+import { CerquicaWordmark } from "@/components/CerquicaBrand";
 
 interface PostalCuentaAtrasProps {
   daysLeft: number;
@@ -35,6 +36,9 @@ export function PostalCuentaAtras({
           </>
         )}
         <p className="mt-6 text-sm text-ink-muted">Cada día un poquito más cerquica · {senderName}</p>
+        <div className="mt-5">
+          <CerquicaWordmark size="sm" tone="ink" brackets className="opacity-75" />
+        </div>
       </div>
     </div>
   );

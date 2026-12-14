@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoDistance, geoGraticule10, geoInterpolate, geoOrthographic, geoPath } from "d3-geo";
 import { Compass, Film, FileText, MapPin, Minus, Plus, X } from "lucide-react";
+import { CerquicaIsotipo, CerquicaWordmark } from "@/components/CerquicaBrand";
 import { feature } from "topojson-client";
 import type { Topology, GeometryCollection } from "topojson-specification";
 import countriesAtlas from "world-atlas/countries-110m.json";
@@ -392,16 +393,24 @@ export function GloboInteractivo({
       aria-label="Globo terráqueo interactivo"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4">
-        <div>
-          <h2 className="font-serif text-2xl italic text-paper">Por dónde ha estado {settings.senderName}</h2>
-          <p className="text-sm text-paper/65">Mueve el globo con el dedo y toca un punto para ver sus recuerdos</p>
+      <div className="flex items-center justify-between gap-4 border-b border-paper/10 px-6 py-4">
+        <div className="flex items-center gap-3.5">
+          <CerquicaIsotipo className="h-10 w-10 shrink-0" showBackdrop={false} />
+          <div>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <CerquicaWordmark size="md" />
+              <span className="font-serif text-xl italic text-paper/75">
+                · Por dónde ha estado {settings.senderName}
+              </span>
+            </div>
+            <p className="text-xs text-paper/60">Mueve el globo con el dedo y toca un punto para ver sus recuerdos</p>
+          </div>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Cerrar mapa"
-          className="flex h-14 w-14 items-center justify-center rounded-full bg-paper/10 text-paper transition hover:bg-paper/20"
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-paper/12 bg-paper/10 text-paper transition hover:bg-paper/20"
         >
           <X className="h-6 w-6" />
         </button>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MailOpen, Sparkles } from "lucide-react";
+import { CerquicaWordmark } from "@/components/CerquicaBrand";
 
 interface CartaEstrenoProps {
   senderName: string;
@@ -49,6 +50,10 @@ export function CartaEstreno({
             Toca para abrir
           </span>
         </button>
+
+        <div className="pointer-events-none fixed bottom-6 inset-x-0 flex justify-center">
+          <CerquicaWordmark size="sm" brackets className="opacity-65" />
+        </div>
       </div>
     );
   }

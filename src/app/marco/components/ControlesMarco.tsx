@@ -19,6 +19,7 @@ import {
   VolumeX,
   WifiOff,
 } from "lucide-react";
+import { CerquicaWordmark } from "@/components/CerquicaBrand";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 import { calculateDaysUntilReturn } from "@/lib/frame-logic";
 import type { WeatherInfo } from "@/lib/weather";
@@ -108,14 +109,14 @@ export function ControlesMarco({
       >
         <div className="flex flex-wrap items-center gap-2.5">
           {daysLeft !== null && daysLeft >= 0 && (
-            <span className="rounded-full bg-canvas/75 px-4 py-2 text-sm font-medium text-paper backdrop-blur">
+            <span className="rounded-full border border-paper/12 bg-canvas/75 px-4 py-2 text-sm font-medium text-paper backdrop-blur">
               {daysLeft === 0
                 ? `¡Hoy vuelvo a ${settings.recipientLabel}!`
                 : `Faltan ${daysLeft} ${daysLeft === 1 ? "día" : "días"} para volver a ${settings.recipientLabel}`}
             </span>
           )}
           {weather && (
-            <span className="inline-flex items-center gap-2 rounded-full bg-canvas/75 px-4 py-2 text-sm text-paper backdrop-blur">
+            <span className="inline-flex items-center gap-2 rounded-full border border-paper/12 bg-canvas/75 px-4 py-2 text-sm text-paper backdrop-blur">
               <WeatherGlyph icon={weather.icon} />
               <span>
                 {weather.tempC} °C · {weather.city}
@@ -130,13 +131,16 @@ export function ControlesMarco({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-h-12 rounded-full bg-paper/15 px-5 text-sm font-medium text-paper backdrop-blur hover:bg-paper/25"
-        >
-          Cerrar menú
-        </button>
+        <div className="flex items-center gap-4">
+          <CerquicaWordmark size="md" className="opacity-90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-12 rounded-full border border-paper/15 bg-canvas/70 px-5 text-sm font-medium text-paper backdrop-blur transition hover:bg-paper/20"
+          >
+            Cerrar menú
+          </button>
+        </div>
       </div>
 
       {/* Bottom action dock */}

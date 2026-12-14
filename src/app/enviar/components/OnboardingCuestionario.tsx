@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Check, Copy, Plus, Sparkles, X } from "lucide-react";
+import { CerquicaIsotipo, CerquicaWordmark } from "@/components/CerquicaBrand";
 import type { FrameSettingsRecord } from "@/db/repository";
 import { SelectorUbicacion } from "./SelectorUbicacion";
 
@@ -107,7 +108,10 @@ export function OnboardingCuestionario({
             <Sparkles className="h-3.5 w-3.5" />
             Paso {step} de 4
           </span>
-          <span className="font-serif text-lg italic text-paper/75">Cerquica</span>
+          <div className="inline-flex items-center gap-2">
+            <CerquicaIsotipo className="h-6 w-6 rounded-md" />
+            <CerquicaWordmark size="sm" />
+          </div>
         </div>
 
         {step === 1 && (

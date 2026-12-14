@@ -1,9 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Heart, KeyRound } from "lucide-react";
+import { Heart } from "lucide-react";
+import { CerquicaIsotipo, CerquicaWordmark } from "@/components/CerquicaBrand";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
-import { buildSlideshowDeck, resolveFrameMode } from "@/lib/frame-logic";
+import {
+  buildSlideshowDeck,
+  NIGHT_WAKE_DURATION_MS,
+  resolveFrameMode,
+} from "@/lib/frame-logic";
 import { loadCachedFrameState, saveCachedFrameState } from "@/lib/offline-store";
 import type { WeatherInfo } from "@/lib/weather";
 import { CartaEstreno } from "./components/CartaEstreno";
@@ -42,6 +47,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   const [tapHintVisible, setTapHintVisible] = useState(false);
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const [now, setNow] = useState(() => new Date());
+  const [wakeOverrideUntilMs, setWakeOverrideUntilMs] = useState<number | null>(null);
 
   const syncVersionRef = useRef<number | null>(null);
   const pendingSeenIdsRef = useRef<Set<string>>(new Set());
@@ -161,8 +167,35 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
 
   const frameState = useMemo(() => {
     if (!settings) return null;
-    return resolveFrameMode(settings, memories, now);
-  }, [settings, memories, now]);
+    return resolveFrameMode(settings, memories, now, { wakeOverrideUntilMs });
+  }, [settings, memories, now, wakeOverrideUntilMs]);
+
+  // Automatically return to night mode once the 15-minute wake override expires
+  useEffect(() => {
+    if (wakeOverrideUntilMs === null) return;
+    const remainingMs = wakeOverrideUntilMs - Date.now();
+    if (remainingMs <= 0) {
+      setWakeOverrideUntilMs(null);
+      setNow(new Date());
+      return;
+    }
+    const id = setTimeout(() => {
+      setWakeOverrideUntilMs(null);
+      setMenuOpen(false);
+      setGalleryOpen(false);
+      setGlobeOpen(false);
+      setVideoUnmuted(false);
+      setNow(new Date());
+    }, remainingMs);
+    return () => clearTimeout(id);
+  }, [wakeOverrideUntilMs]);
+
+  const handleWakeNight = useCallback(() => {
+    const current = new Date();
+    setWakeOverrideUntilMs(current.getTime() + NIGHT_WAKE_DURATION_MS);
+    setNow(current);
+    void fetchFullState();
+  }, [fetchFullState]);
 
   // Poll authenticated /api/frame/sync (reads R2 sync/version.json with 0 compute on Neon) every 25s
   useEffect(() => {
@@ -481,10 +514,11 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
           onSubmit={handleManualPair}
           className="w-full max-w-md rounded-3xl border border-paper/15 bg-[#201A19] p-8 text-center shadow-2xl"
         >
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-accent/20 text-accent">
-            <KeyRound className="h-8 w-8" />
+          <CerquicaIsotipo className="mx-auto mb-4 h-20 w-20 shadow-xl" />
+          <div className="mb-3">
+            <CerquicaWordmark size="lg" brackets />
           </div>
-          <h1 className="font-serif text-3xl italic">Marco sin vincular</h1>
+          <h1 className="font-serif text-2xl italic text-paper/90">Marco sin vincular</h1>
           <p className="mt-2 text-sm text-paper/70">
             Introduce el código de emparejamiento (o abre el enlace mágico desde la app del emisor).
           </p>
@@ -510,8 +544,10 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
 
   if (!settings || !frameState) {
     return (
-      <div className="flex h-dvh w-screen items-center justify-center bg-canvas text-paper/60">
-        <p className="font-serif text-2xl italic">Preparando Cerquica…</p>
+      <div className="flex h-dvh w-screen flex-col items-center justify-center gap-5 bg-canvas text-paper/70">
+        <CerquicaIsotipo className="h-20 w-20 animate-soft-pulse" />
+        <CerquicaWordmark size="xl" brackets />
+        <p className="text-sm text-paper/55">Preparando tus recuerdos…</p>
       </div>
     );
   }
@@ -530,7 +566,12 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
   }
 
   if (frameState.mode === "night") {
-    return <ModoNoche />;
+    return (
+      <ModoNoche
+        onWake={handleWakeNight}
+        pendingGiftCount={frameState.unreadQueue.length}
+      />
+    );
   }
 
   if (frameState.mode === "gift_inbox") {
@@ -556,6 +597,8 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     >
       {frameState.mode === "empty" || !currentItem ? (
         <div className="flex h-full w-full flex-col items-center justify-center px-8 text-center text-paper/80">
+          <CerquicaIsotipo className="mb-5 h-16 w-16 opacity-90" />
+          <CerquicaWordmark size="lg" brackets className="mb-6" />
           <p className="font-serif text-3xl italic">
             Pronto llegarán los primeros recuerdos de {settings.senderName}
           </p>
@@ -635,6 +678,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       {galleryOpen && (
         <GaleriaMarco
           memories={memories}
+          senderName={settings.senderName}
           r2PublicUrl={r2PublicUrl}
           onSelectMemory={handleSelectMemoryFromModal}
           onClose={() => setGalleryOpen(false)}

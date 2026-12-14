@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Lock } from "lucide-react";
+import { CerquicaIsotipo, CerquicaWordmark } from "@/components/CerquicaBrand";
 
 export default function EnviarLoginPage() {
   const [password, setPassword] = useState("");
@@ -36,11 +36,9 @@ export default function EnviarLoginPage() {
         onSubmit={handleSubmit}
         className="w-full max-w-sm rounded-3xl border border-paper/15 bg-[#1F1A19] p-8 text-center shadow-2xl"
       >
-        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-accent/15 text-accent">
-          <Lock className="h-6 w-6" />
-        </div>
-        <h1 className="font-serif text-3xl italic">Cerquica</h1>
-        <p className="mt-1.5 text-sm text-paper/65">Accede para enviar fotos, vídeos y notas al marco.</p>
+        <CerquicaIsotipo className="mx-auto mb-5 h-20 w-20 shadow-xl" />
+        <CerquicaWordmark as="h1" size="lg" brackets />
+        <p className="mt-3 text-sm text-paper/65">Accede para enviar fotos, vídeos y notas al marco.</p>
 
         <input
           type="password"
