@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 import { clearCachedFrameState } from "@/lib/offline-store";
@@ -224,5 +224,89 @@ describe("MarcoClient", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("allows waking Night Mode for 15 minutes on tap and immediately reveals pending gifts", async () => {
+    // 00:30 Europe/Madrid -> inside 23:00-08:00 night window
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-25T23:30:00Z") });
+    const unseenGift = makeMemory("gift-1", { caption: "Cena en Cracovia", seenAt: null });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(
+          JSON.stringify({
+            settings: makeSettings({ nightStart: "23:00", nightEnd: "08:00" }),
+            memories: [unseenGift],
+            unreadQueue: [unseenGift],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ weather: null }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      render(<MarcoClient r2PublicUrl="/api/media" />);
+
+      const nightScreen = await screen.findByTestId("night-mode-screen");
+      fireEvent.click(nightScreen);
+
+      expect(screen.getByText(/Hay 1 regalo nuevo esperando/i)).toBeInTheDocument();
+      const wakeBtn = screen.getByRole("button", { name: /Despertar 15 min/i });
+      fireEvent.click(wakeBtn);
+
+      expect(await screen.findByText(/Alex os ha mandado algo/i)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows automatic trip & monthly recaps in Gallery and plays them in fullscreen ReproductorResumen", async () => {
+    const m1 = makeMemory("1", {
+      caption: "Puente de Carlos",
+      location: "Praga",
+      createdAt: "2026-12-10T10:00:00Z",
+    });
+    const m2 = makeMemory("2", {
+      caption: "Reloj astronómico",
+      location: "Praga",
+      createdAt: "2026-12-11T15:00:00Z",
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(
+          JSON.stringify({ settings: makeSettings(), memories: [m2, m1], unreadQueue: [] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ weather: null }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MarcoClient r2PublicUrl="/api/media" />);
+    expect(await screen.findByText("Reloj astronómico")).toBeInTheDocument();
+
+    // Open swipe-up menu -> Gallery
+    const frameStage = screen.getByTestId("frame-stage");
+    fireEvent.touchStart(frameStage, { touches: [{ clientX: 200, clientY: 400 }] });
+    fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 200, clientY: 280 }] });
+    fireEvent.click(await screen.findByRole("button", { name: /Galería/i }));
+
+    expect(await screen.findByText(/Resúmenes automáticos/i)).toBeInTheDocument();
+    const tripRecapCard = screen.getByRole("button", { name: /Viaje a Praga/i });
+    fireEvent.click(tripRecapCard);
+
+    // Fullscreen movie player opens in chronological order (m1 first)
+    const playerDialog = await screen.findByRole("dialog", { name: /Resumen: Viaje a Praga/i });
+    expect(playerDialog).toBeInTheDocument();
+    expect(within(playerDialog).getByText("Puente de Carlos")).toBeInTheDocument();
+
+    // Next button advances to m2 inside the recap player
+    fireEvent.click(within(playerDialog).getByRole("button", { name: /Siguiente recuerdo/i }));
+    expect(await within(playerDialog).findByText("Reloj astronómico")).toBeInTheDocument();
   });
 });

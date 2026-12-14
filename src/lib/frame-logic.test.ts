@@ -86,10 +86,22 @@ describe("resolveFrameMode & FIFO cumulative gift inbox", () => {
     expect(res.mode).toBe("welcome");
   });
 
-  it("shows night before gifts during night hours", () => {
+  it("shows night before gifts during night hours, unless temporarily woken for 15 minutes", () => {
     const lateNight = new Date("2026-12-25T23:15:00Z"); // 00:15 Madrid
-    const res = resolveFrameMode(makeSettings(), [makeMemory("1", { seenAt: null })], lateNight);
-    expect(res.mode).toBe("night");
+    const gift = makeMemory("1", { seenAt: null });
+
+    const sleeping = resolveFrameMode(makeSettings(), [gift], lateNight);
+    expect(sleeping.mode).toBe("night");
+
+    // Woken for 15 minutes -> exits night mode and reveals pending gift
+    const wakeUntil = lateNight.getTime() + 15 * 60_000;
+    const awake = resolveFrameMode(makeSettings(), [gift], lateNight, { wakeOverrideUntilMs: wakeUntil });
+    expect(awake.mode).toBe("gift_inbox");
+
+    // Once 15 minutes expire -> returns to night mode
+    const after15m = new Date(wakeUntil + 1000);
+    const backToSleep = resolveFrameMode(makeSettings(), [gift], after15m, { wakeOverrideUntilMs: wakeUntil });
+    expect(backToSleep.mode).toBe("night");
   });
 
   it("orders unread gifts FIFO and stays locked in gift_inbox when a 3rd gift arrives mid-unboxing", () => {

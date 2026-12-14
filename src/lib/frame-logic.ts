@@ -2,6 +2,7 @@ import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 
 export const DEFAULT_TIMEZONE = "Europe/Madrid";
 export const COUNTDOWN_EVERY_N_MEMORIES = 5;
+export const NIGHT_WAKE_DURATION_MS = 15 * 60 * 1000;
 
 export type FrameModeResult = {
   mode: "welcome" | "night" | "gift_inbox" | "empty" | "frame";
@@ -86,15 +87,18 @@ export function getUnreadQueue(memories: MemoryRecord[]): MemoryRecord[] {
 export function resolveFrameMode(
   settings: FrameSettingsRecord,
   memories: MemoryRecord[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { wakeOverrideUntilMs?: number | null }
 ): FrameModeResult {
   const unreadQueue = getUnreadQueue(memories);
   const isMorningGift = unreadQueue.some((m) => m.forMorning);
+  const isTemporarilyAwake =
+    options?.wakeOverrideUntilMs != null && now.getTime() < options.wakeOverrideUntilMs;
 
   if (!settings.welcomeOpenedAt) {
     return { mode: "welcome", unreadQueue, isMorningGift };
   }
-  if (isNightTime(now, settings.nightStart, settings.nightEnd)) {
+  if (isNightTime(now, settings.nightStart, settings.nightEnd) && !isTemporarilyAwake) {
     return { mode: "night", unreadQueue, isMorningGift };
   }
   if (unreadQueue.length > 0) {
