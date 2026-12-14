@@ -33,6 +33,8 @@ beforeEach(async () => {
       thumbUploadUrl: input.includeThumb ? "https://r2.example/put-thumb" : undefined,
       thumbKey: input.includeThumb ? "thumbs/fake.jpg" : undefined,
     })),
+    createPresignedReadUrl: vi.fn(async (key: string) => `https://r2.example/${key}`),
+    readSyncVersion: vi.fn(async () => null),
     publishSyncVersion,
     deleteKeys,
   };

@@ -1,5 +1,5 @@
-const SHELL_CACHE = "cerquica-shell-v1";
-const PHOTOS_CACHE = "cerquica-photos-v1";
+const SHELL_CACHE = "cerquica-shell-v2";
+const PHOTOS_CACHE = "cerquica-photos-v2";
 const MAX_CACHED_PHOTOS = 250;
 
 const SHELL_ASSETS = ["/marco", "/icons/icon-192.png", "/icons/icon-512.png"];
@@ -41,9 +41,8 @@ async function trimCacheLru(cacheName, maxEntries) {
 function isCacheableMediaImage(url, request) {
   if (request.headers.has("range")) return false;
   const pathname = url.pathname.toLowerCase();
-  if (pathname.endsWith("/sync/version.json") || pathname.startsWith("/api/")) return false;
-  if (pathname.includes("/thumbs/")) return true;
-  if (pathname.includes("/media/") && /\.(webp|jpe?g|png|gif)$/.test(pathname)) return true;
+  if (pathname.startsWith("/api/media/thumbs/")) return true;
+  if (pathname.startsWith("/api/media/media/") && /\.(webp|jpe?g|png|gif|svg)$/.test(pathname)) return true;
   return false;
 }
 
@@ -52,21 +51,29 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never intercept API or sync/version.json or video range requests
-  if (url.pathname.startsWith("/api/") || url.pathname.endsWith("version.json") || request.headers.has("range")) {
-    return;
-  }
+  // Never intercept video Range requests
+  if (request.headers.has("range")) return;
 
-  // Cache-First for R2 photos and thumbnails (200 OK only)
-  if (isCacheableMediaImage(url, request)) {
+  // Cache-First for authenticated photo/thumbnail proxy (materializes clean 200 response after 302 to R2)
+  if (url.origin === self.location.origin && isCacheableMediaImage(url, request)) {
     event.respondWith(
       caches.open(PHOTOS_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         try {
-          const response = await fetch(request);
+          const response = await fetch(request, { credentials: "same-origin", redirect: "follow" });
           if (response && response.status === 200) {
-            cache.put(request, response.clone()).then(() => trimCacheLru(PHOTOS_CACHE, MAX_CACHED_PHOTOS));
+            const contentType = response.headers.get("content-type") || "image/jpeg";
+            const blob = await response.clone().blob();
+            const cleanResponse = new Response(blob, {
+              status: 200,
+              headers: {
+                "Content-Type": contentType,
+                "Cache-Control": "private, max-age=31536000, immutable",
+              },
+            });
+            cache.put(request, cleanResponse.clone()).then(() => trimCacheLru(PHOTOS_CACHE, MAX_CACHED_PHOTOS));
+            return cleanResponse;
           }
           return response;
         } catch {
@@ -77,12 +84,20 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Never cache other API routes
+  if (url.pathname.startsWith("/api/")) return;
+
   // Network-First with cache fallback for same-origin navigation & static shell
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response && response.status === 200 && (request.mode === "navigate" || url.pathname.startsWith("/_next/static/"))) {
+          if (
+            response &&
+            response.status === 200 &&
+            !response.redirected &&
+            (request.mode === "navigate" || url.pathname.startsWith("/_next/static/"))
+          ) {
             const copy = response.clone();
             caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
           }
@@ -91,7 +106,7 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           const cached = await caches.match(request);
           if (cached) return cached;
-          if (request.mode === "navigate") {
+          if (request.mode === "navigate" && url.pathname.startsWith("/marco")) {
             return caches.match("/marco");
           }
           return Response.error();

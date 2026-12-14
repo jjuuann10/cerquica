@@ -25,6 +25,8 @@ beforeEach(async () => {
   publishSyncVersion = vi.fn(async () => {});
   const r2: R2Service = {
     createPresignedUpload: vi.fn(),
+    createPresignedReadUrl: vi.fn(async (key: string) => `https://r2.example/${key}`),
+    readSyncVersion: vi.fn(async () => null),
     publishSyncVersion,
     deleteKeys: vi.fn(async () => {}),
   };

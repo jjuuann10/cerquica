@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resetAllRateLimits } from "@/lib/rate-limit";
 import { POST as loginPost } from "./login/route";
 import { GET as pairGet, POST as pairPost } from "./pair/route";
 
 const ORIG_ENV = { ...process.env };
 
 beforeEach(() => {
+  resetAllRateLimits();
   process.env.DATABASE_URL = "postgres://u:p@h/db";
   process.env.R2_ACCOUNT_ID = "acc";
   process.env.R2_ACCESS_KEY_ID = "key";

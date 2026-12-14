@@ -39,9 +39,9 @@
    ```
    *(También puedes ejecutar directamente `src/db/migrations/0000_init.sql` en el SQL Editor de Neon).*
 
-### 2. Almacenamiento multimedia (Cloudflare R2)
-1. Crea un bucket en **Cloudflare R2** (ej. `cerquica`) y activa el acceso público (`r2.dev` o dominio propio) para obtener `R2_PUBLIC_URL`.
-2. Crea un API Token de R2 con permisos de lectura y escritura sobre ese bucket (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
+### 2. Almacenamiento multimedia privado (Cloudflare R2)
+1. Crea un bucket en **Cloudflare R2** (ej. `cerquica`) y **mantén desactivado el acceso público (`r2.dev`)**: todas las fotos y vídeos se sirven de forma privada mediante URLs firmadas temporales tras validar la sesión.
+2. Crea un API Token de R2 con permisos de lectura y escritura únicamente sobre ese bucket (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
 3. Configura **CORS** en los ajustes del bucket R2 sustituyendo tu dominio de Vercel:
    ```json
    [

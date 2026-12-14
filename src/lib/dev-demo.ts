@@ -81,6 +81,18 @@ export function getDevDemoStore(): DevDemoStore {
         ...(thumbKey ? { thumbUploadUrl: `${baseUrl}/${thumbKey}`, thumbKey } : {}),
       };
     },
+    async createPresignedReadUrl(key) {
+      return `/api/dev-r2/${key}`;
+    },
+    async readSyncVersion() {
+      const obj = objects.get("sync/version.json");
+      if (!obj) return null;
+      try {
+        return JSON.parse(obj.body.toString("utf8"));
+      } catch {
+        return null;
+      }
+    },
     async publishSyncVersion(payload) {
       objects.set("sync/version.json", {
         body: Buffer.from(JSON.stringify(payload), "utf8"),

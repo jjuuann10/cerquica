@@ -1,10 +1,17 @@
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { ServerEnv } from "./env";
 
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+const MEDIA_KEY_REGEX = /^(media|thumbs)\/[a-zA-Z0-9-]+\.(webp|jpe?g|png|mp4|webm|mov|svg)$/i;
+
+export function isAllowedMediaKey(key: string): boolean {
+  if (!key || key.includes("..") || key.includes("\\")) return false;
+  return MEDIA_KEY_REGEX.test(key);
+}
 
 const PHOTO_MIMES: Record<string, string> = {
   "image/webp": "webp",
@@ -57,6 +64,8 @@ export interface R2Service {
     thumbUploadUrl?: string;
     thumbKey?: string;
   }>;
+  createPresignedReadUrl(key: string, expiresInSec?: number): Promise<string>;
+  readSyncVersion(): Promise<SyncVersionPayload | null>;
   publishSyncVersion(payload: SyncVersionPayload): Promise<void>;
   deleteKeys(keys: string[]): Promise<void>;
 }
@@ -114,6 +123,30 @@ export function createR2Service(
       });
 
       return { uploadUrl, key, cacheControl: IMMUTABLE_CACHE_CONTROL, thumbUploadUrl, thumbKey };
+    },
+
+    async createPresignedReadUrl(key, expiresInSec = 900) {
+      const cmd = new GetObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: key,
+      });
+      return getSignedUrl(client, cmd, { expiresIn: expiresInSec });
+    },
+
+    async readSyncVersion() {
+      try {
+        const res = await client.send(
+          new GetObjectCommand({
+            Bucket: env.R2_BUCKET_NAME,
+            Key: "sync/version.json",
+          })
+        );
+        const text = await res.Body?.transformToString("utf-8");
+        if (!text) return null;
+        return JSON.parse(text) as SyncVersionPayload;
+      } catch {
+        return null;
+      }
     },
 
     async publishSyncVersion(payload) {

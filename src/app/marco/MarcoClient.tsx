@@ -164,9 +164,9 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     return resolveFrameMode(settings, memories, now);
   }, [settings, memories, now]);
 
-  // Poll R2 sync/version.json every 25s with exponential backoff on network errors (0 compute on Neon)
+  // Poll authenticated /api/frame/sync (reads R2 sync/version.json with 0 compute on Neon) every 25s
   useEffect(() => {
-    if (!r2PublicUrl || unpaired || frameState?.mode === "night") return;
+    if (unpaired || frameState?.mode === "night") return;
     let timerId: ReturnType<typeof setTimeout>;
     let failureCount = 0;
     let cancelled = false;
@@ -180,11 +180,15 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
     const poll = async () => {
       if (cancelled) return;
       try {
-        const res = await fetch(`${r2PublicUrl}/sync/version.json?t=${Date.now()}`, { cache: "no-store" });
+        const res = await fetch(`/api/frame/sync?t=${Date.now()}`, { cache: "no-store" });
+        if (res.status === 401) {
+          setUnpaired(true);
+          return;
+        }
         if (res.ok) {
           failureCount = 0;
           setIsOffline(false);
-          const json = (await res.json()) as { version?: number };
+          const json = (await res.json()) as { version?: number | null };
           if (typeof json.version === "number" && json.version !== syncVersionRef.current) {
             await fetchFullState();
           }
@@ -203,7 +207,7 @@ function MarcoInner({ r2PublicUrl }: MarcoClientProps) {
       cancelled = true;
       clearTimeout(timerId);
     };
-  }, [r2PublicUrl, unpaired, frameState?.mode, fetchFullState]);
+  }, [unpaired, frameState?.mode, fetchFullState]);
 
   // Stable Madrid calendar day string so 30s clock ticks don't rebuild deck or reset slideshow timer
   const madridDayKey = useMemo(

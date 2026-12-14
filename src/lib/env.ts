@@ -16,8 +16,14 @@ const serverEnvSchema = z.object({
   R2_ACCESS_KEY_ID: z.string().min(1),
   R2_SECRET_ACCESS_KEY: z.string().min(1),
   R2_BUCKET_NAME: z.string().min(1),
-  R2_PUBLIC_URL: urlWithoutTrailingSlash,
-  NEXT_PUBLIC_R2_PUBLIC_URL: urlWithoutTrailingSlash,
+  R2_PUBLIC_URL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    urlWithoutTrailingSlash.optional()
+  ),
+  NEXT_PUBLIC_R2_PUBLIC_URL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    urlWithoutTrailingSlash.optional()
+  ),
   SESSION_SECRET: z.string().min(32),
   SENDER_PASSWORD: z.string().min(1),
   FRAME_PAIR_SECRET: z.string().min(4),

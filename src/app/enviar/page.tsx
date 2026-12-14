@@ -7,7 +7,7 @@ export default function EnviarPage() {
   const pub = getPublicEnv();
   return (
     <EnviarClient
-      r2PublicUrl={pub.NEXT_PUBLIC_R2_PUBLIC_URL ?? ""}
+      r2PublicUrl="/api/media"
       vapidPublicKey={pub.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? ""}
     />
   );
