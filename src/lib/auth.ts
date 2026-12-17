@@ -8,6 +8,7 @@ export const SENDER_TTL_SECONDS = 90 * 24 * 60 * 60;
 export const FRAME_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 export type SessionRole = "sender" | "frame";
+export type FrameR2Mode = "instance" | "custom";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const encoder = new TextEncoder();
@@ -58,13 +59,15 @@ export async function signSessionToken(
   ttlSeconds: number,
   nowSec: number = Math.floor(Date.now() / 1000),
   frameId?: string,
-  userId?: string
+  userId?: string,
+  r2Mode?: FrameR2Mode
 ): Promise<string> {
   const payload = JSON.stringify({
     role,
     exp: nowSec + ttlSeconds,
     ...(frameId ? { frameId } : {}),
     ...(userId ? { userId } : {}),
+    ...(r2Mode ? { r2Mode } : {}),
   });
   const encodedPayload = toBase64Url(encoder.encode(payload));
   const key = await importHmacKey(secret);
@@ -77,7 +80,7 @@ export async function verifySessionToken(
   expectedRoles: SessionRole[],
   secret: string,
   nowSec: number = Math.floor(Date.now() / 1000)
-): Promise<{ role: SessionRole; frameId?: string; userId?: string } | null> {
+): Promise<{ role: SessionRole; frameId?: string; userId?: string; r2Mode?: FrameR2Mode } | null> {
   if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
@@ -97,6 +100,7 @@ export async function verifySessionToken(
       exp?: unknown;
       frameId?: unknown;
       userId?: unknown;
+      r2Mode?: unknown;
     };
     if (
       (parsed.role !== "sender" && parsed.role !== "frame") ||
@@ -110,10 +114,13 @@ export async function verifySessionToken(
       typeof parsed.frameId === "string" && UUID_REGEX.test(parsed.frameId) ? parsed.frameId : undefined;
     const userId =
       typeof parsed.userId === "string" && UUID_REGEX.test(parsed.userId) ? parsed.userId : undefined;
+    const r2Mode =
+      parsed.r2Mode === "instance" || parsed.r2Mode === "custom" ? parsed.r2Mode : undefined;
     return {
       role: parsed.role,
       ...(frameId ? { frameId } : {}),
       ...(userId ? { userId } : {}),
+      ...(r2Mode ? { r2Mode } : {}),
     };
   } catch {
     return null;
@@ -157,6 +164,15 @@ export function attachSessionCookie(
 
 export function getSessionSecret(): string {
   return process.env.SESSION_SECRET?.trim() || getServerEnv().SESSION_SECRET;
+}
+
+/**
+ * Dedicated key for encrypting BYO-R2 credentials at rest in Postgres.
+ * Falls back to SESSION_SECRET if ENCRYPTION_KEY is not configured yet,
+ * so rotating SESSION_SECRET does not break stored BYO-R2 buckets once separated.
+ */
+export function getEncryptionSecret(): string {
+  return process.env.ENCRYPTION_KEY?.trim() || getSessionSecret();
 }
 
 export interface SenderAuthContext {
@@ -231,14 +247,14 @@ export async function requireFrameOrSender(request: Request): Promise<NextRespon
 export async function resolveFrameAuth(
   request: Request,
   repo: CerquicaRepository
-): Promise<{ role: SessionRole; frameId: string; userId?: string } | NextResponse> {
+): Promise<{ role: SessionRole; frameId: string; userId?: string; r2Mode?: FrameR2Mode } | NextResponse> {
   const secret = getSessionSecret();
   const cookies = parseCookies(request.headers.get("cookie"));
 
   const frameSession = await verifySessionToken(cookies[FRAME_COOKIE], ["frame"], secret);
   if (frameSession) {
     const frameId = frameSession.frameId ?? (await repo.getDefaultFrame()).id;
-    return { role: "frame", frameId };
+    return { role: "frame", frameId, ...(frameSession.r2Mode ? { r2Mode: frameSession.r2Mode } : {}) };
   }
 
   const senderSession = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], secret);

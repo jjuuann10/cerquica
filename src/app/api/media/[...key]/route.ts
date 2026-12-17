@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSessionSecret, resolveFrameAuth } from "@/lib/auth";
+import { getEncryptionSecret, getSessionSecret, resolveFrameAuth } from "@/lib/auth";
 import { isAllowedMediaKey, resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime } from "@/lib/runtime";
 
@@ -35,7 +35,7 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
     }
   }
 
-  const targetR2 = resolveR2ForFrame(targetFrame, r2, getSessionSecret()).r2;
+  const targetR2 = resolveR2ForFrame(targetFrame, r2, getEncryptionSecret(), getSessionSecret()).r2;
   const signedUrl = await targetR2.createPresignedReadUrl(fullKey, 900);
   const target = signedUrl.startsWith("/") ? new URL(signedUrl, request.url) : signedUrl;
 

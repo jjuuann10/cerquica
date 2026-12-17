@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
-import { getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
+import { getEncryptionSecret, getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
 import { resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
@@ -103,7 +103,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   if (res.syncVersion !== undefined) {
     const frame = await repo.getFrameById(frameId);
-    const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+    const frameR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), getSessionSecret()).r2;
     await publishSyncBestEffort(frameR2, res.syncVersion, res.memory.id, { frameId });
   }
   return NextResponse.json({ memory: res.memory });
@@ -138,7 +138,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   }
 
   const frame = await repo.getFrameById(frameId);
-  const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+  const frameR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), getSessionSecret()).r2;
 
   const candidateKeys = [deleted.mediaKey, deleted.thumbKey].filter((k): k is string => Boolean(k));
   const orphanKeys: string[] = [];

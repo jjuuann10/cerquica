@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
 import {
+  getEncryptionSecret,
   getSessionSecret,
   requireFrameAccess,
   resolveSenderAuth,
@@ -27,8 +28,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
   }
 
-  const secret = getSessionSecret();
-  const activeR2Info = resolveR2ForFrame(activeFrame, r2, secret);
+  const encSecret = getEncryptionSecret();
+  const fallbackSecret = getSessionSecret();
+  const activeR2Info = resolveR2ForFrame(activeFrame, r2, encSecret, fallbackSecret);
 
   const [frames, allMemories, r2Objects] = await Promise.all([
     auth.userId
@@ -40,7 +42,7 @@ export async function GET(request: Request) {
 
   const sameStorageFrameIds = new Set(
     frames
-      .filter((f) => resolveR2ForFrame(f, r2, secret).storageGroup === activeR2Info.storageGroup)
+      .filter((f) => resolveR2ForFrame(f, r2, encSecret, fallbackSecret).storageGroup === activeR2Info.storageGroup)
       .map((f) => f.id)
   );
   sameStorageFrameIds.add(frameIdOrError);

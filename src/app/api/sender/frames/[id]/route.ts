@@ -1,22 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
+import { getEncryptionSecret, getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
 import { encryptJsonSecret } from "@/lib/crypto";
-import { resolveR2ForFrame } from "@/lib/r2";
-import { getRuntime } from "@/lib/runtime";
+import { customR2ConfigSchema, invalidateFrameR2Cache, resolveR2ForFrame } from "@/lib/r2";
+import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const uuidSchema = z.string().uuid();
-const r2ConfigSchema = z.object({
-  accountId: z.string().trim().min(4).max(100),
-  bucketName: z.string().trim().min(2).max(100),
-  accessKeyId: z.string().trim().min(4).max(150),
-  secretAccessKey: z.string().trim().min(4).max(200),
-});
 
 const patchFrameSchema = z
   .object({
     name: z.string().trim().min(1, "El nombre no puede estar vacío").max(40).optional(),
-    r2Config: r2ConfigSchema.nullable().optional(),
+    r2Config: customR2ConfigSchema.nullable().optional(),
   })
   .refine((d) => d.name !== undefined || d.r2Config !== undefined, {
     message: "Debe enviarse un cambio",
@@ -40,7 +34,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
-  const { repo, verifyCustomR2 } = getRuntime();
+  const { repo, r2, verifyCustomR2 } = getRuntime();
   const auth = await resolveSenderAuth(request, repo);
   if (auth instanceof NextResponse) return auth;
 
@@ -57,6 +51,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   if (parsed.data.r2Config !== undefined) {
+    const encSecret = getEncryptionSecret();
+    const fallbackSecret = getSessionSecret();
+    const prevR2 = resolveR2ForFrame(frame, r2, encSecret, fallbackSecret).r2;
+
     if (parsed.data.r2Config === null) {
       if (!auth.isInstanceAdmin) {
         return NextResponse.json(
@@ -70,9 +68,20 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       if (!check.ok) {
         return NextResponse.json({ error: check.error }, { status: 400 });
       }
-      const enc = encryptJsonSecret(parsed.data.r2Config, getSessionSecret());
+      const enc = encryptJsonSecret(parsed.data.r2Config, encSecret);
       frame = await repo.updateFrameR2Config(id, enc);
     }
+
+    // Invalidate sync cache and notify paired frames on the previous R2 to reload & refresh r2Mode cookie
+    invalidateFrameR2Cache(id);
+    const { syncVersion, reloadNonce } = await repo.triggerRemoteReload(id);
+    const nextR2 = resolveR2ForFrame(frame, r2, encSecret, fallbackSecret).r2;
+    await Promise.all([
+      publishSyncBestEffort(prevR2, syncVersion, null, { frameId: id, reloadNonce }),
+      nextR2 !== prevR2
+        ? publishSyncBestEffort(nextR2, syncVersion, null, { frameId: id, reloadNonce })
+        : Promise.resolve(),
+    ]);
   }
 
   return NextResponse.json({ frame });
@@ -96,11 +105,12 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
   }
 
-  const frameR2 = resolveR2ForFrame(existing, r2, getSessionSecret());
+  const frameR2 = resolveR2ForFrame(existing, r2, getEncryptionSecret(), getSessionSecret());
   const { deleted, orphanMediaKeys } = await repo.deleteFrame(id);
   if (!deleted) {
     return NextResponse.json({ error: "No se puede eliminar el marco principal" }, { status: 400 });
   }
+  invalidateFrameR2Cache(id);
 
   if (orphanMediaKeys.length > 0) {
     try {

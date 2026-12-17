@@ -6,6 +6,7 @@ import {
   constantTimeEquals,
   FRAME_COOKIE,
   FRAME_TTL_SECONDS,
+  type FrameR2Mode,
   signSessionToken,
 } from "@/lib/auth";
 import { getServerEnv } from "@/lib/env";
@@ -16,15 +17,24 @@ const pairSchema = z.object({
   code: z.string().min(1),
 });
 
-async function resolveFrameForPairCode(code: string): Promise<string | null> {
+async function resolveFrameForPairCode(
+  code: string
+): Promise<{ frameId: string; r2Mode: FrameR2Mode } | null> {
   const env = getServerEnv();
-  if (await constantTimeEquals(code, env.FRAME_PAIR_SECRET)) {
-    return DEFAULT_FRAME_ID;
-  }
   const { repo } = getRuntime();
+  if (await constantTimeEquals(code, env.FRAME_PAIR_SECRET)) {
+    const defFrame = await repo.getFrameById(DEFAULT_FRAME_ID);
+    return {
+      frameId: DEFAULT_FRAME_ID,
+      r2Mode: defFrame?.r2ConfigEnc ? "custom" : "instance",
+    };
+  }
   const matched = await repo.findFrameByPairCode(code);
   if (matched && !(matched.isDefault && matched.pairCode === "default")) {
-    return matched.id;
+    return {
+      frameId: matched.id,
+      r2Mode: matched.r2ConfigEnc ? "custom" : "instance",
+    };
   }
   return null;
 }
@@ -43,13 +53,21 @@ export async function GET(request: Request) {
   const code = (url.searchParams.get("pair") ?? "").trim();
   const env = getServerEnv();
 
-  const frameId = code ? await resolveFrameForPairCode(code) : null;
-  if (!frameId) {
+  const resolved = code ? await resolveFrameForPairCode(code) : null;
+  if (!resolved) {
     return NextResponse.json({ error: "Código de emparejamiento inválido" }, { status: 401 });
   }
 
   clearAuthRateLimit(limitKey);
-  const token = await signSessionToken("frame", env.SESSION_SECRET, FRAME_TTL_SECONDS, undefined, frameId);
+  const token = await signSessionToken(
+    "frame",
+    env.SESSION_SECRET,
+    FRAME_TTL_SECONDS,
+    undefined,
+    resolved.frameId,
+    undefined,
+    resolved.r2Mode
+  );
   const response = NextResponse.redirect(new URL("/marco", url.origin), 302);
   attachSessionCookie(response, FRAME_COOKIE, token, FRAME_TTL_SECONDS);
   return response;
@@ -78,14 +96,22 @@ export async function POST(request: Request) {
   }
 
   const env = getServerEnv();
-  const frameId = await resolveFrameForPairCode(parsed.data.code.trim());
-  if (!frameId) {
+  const resolved = await resolveFrameForPairCode(parsed.data.code.trim());
+  if (!resolved) {
     return NextResponse.json({ error: "Código de emparejamiento incorrecto" }, { status: 401 });
   }
 
   clearAuthRateLimit(limitKey);
-  const token = await signSessionToken("frame", env.SESSION_SECRET, FRAME_TTL_SECONDS, undefined, frameId);
-  const response = NextResponse.json({ ok: true, frameId });
+  const token = await signSessionToken(
+    "frame",
+    env.SESSION_SECRET,
+    FRAME_TTL_SECONDS,
+    undefined,
+    resolved.frameId,
+    undefined,
+    resolved.r2Mode
+  );
+  const response = NextResponse.json({ ok: true, frameId: resolved.frameId });
   attachSessionCookie(response, FRAME_COOKIE, token, FRAME_TTL_SECONDS);
   return response;
 }

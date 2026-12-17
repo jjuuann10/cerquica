@@ -25,6 +25,10 @@ const serverEnvSchema = z.object({
     urlWithoutTrailingSlash.optional()
   ),
   SESSION_SECRET: z.string().min(32),
+  ENCRYPTION_KEY: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().min(32).optional()
+  ),
   SENDER_PASSWORD: z.string().min(1),
   FRAME_PAIR_SECRET: z.string().min(4),
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: optionalNonEmpty,

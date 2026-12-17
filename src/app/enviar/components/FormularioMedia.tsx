@@ -315,6 +315,7 @@ export function FormularioMedia({
               mimeType,
               sizeBytes: mediaBlob.size,
               includeThumb: Boolean(thumbBlob),
+              ...(thumbBlob ? { thumbSizeBytes: thumbBlob.size } : {}),
             }),
           });
           if (!signRes.ok) {

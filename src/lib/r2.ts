@@ -7,6 +7,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { z } from "zod";
 import type { FrameRecord } from "@/db/repository";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
 import { decryptJsonSecret } from "./crypto";
@@ -14,7 +15,25 @@ import type { ServerEnv } from "./env";
 
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+export const MAX_THUMB_BYTES = 2 * 1024 * 1024;
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+export const R2_ACCOUNT_ID_REGEX = /^[a-f0-9]{32}$/i;
+export const R2_BUCKET_NAME_REGEX = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const R2_SAFE_HOST_LABEL_REGEX = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/i;
+
+export const customR2ConfigSchema = z.object({
+  accountId: z
+    .string()
+    .trim()
+    .regex(R2_ACCOUNT_ID_REGEX, "Account ID inválido (debe ser el identificador hexadecimal de 32 caracteres de Cloudflare)"),
+  bucketName: z
+    .string()
+    .trim()
+    .regex(R2_BUCKET_NAME_REGEX, "Nombre de bucket inválido (solo minúsculas, números y guiones)"),
+  accessKeyId: z.string().trim().min(4, "Access Key ID requerido").max(150),
+  secretAccessKey: z.string().trim().min(4, "Secret Access Key requerido").max(200),
+});
 
 const MEDIA_KEY_REGEX = /^(media|thumbs)\/[a-zA-Z0-9-]+\.(webp|jpe?g|png|mp4|webm|mov|svg)$/i;
 
@@ -81,6 +100,7 @@ export interface R2Service {
     mimeType: string;
     sizeBytes: number;
     includeThumb: boolean;
+    thumbSizeBytes?: number;
   }): Promise<{
     uploadUrl: string;
     key: string;
@@ -102,9 +122,12 @@ export function syncKeyForFrame(frameId?: string): string {
 export function createR2Service(
   env: Pick<ServerEnv, "R2_ACCOUNT_ID" | "R2_ACCESS_KEY_ID" | "R2_SECRET_ACCESS_KEY" | "R2_BUCKET_NAME">
 ): R2Service {
+  if (!R2_SAFE_HOST_LABEL_REGEX.test(env.R2_ACCOUNT_ID.trim())) {
+    throw new Error("R2_ACCOUNT_ID contiene caracteres no permitidos");
+  }
   const client = new S3Client({
     region: "auto",
-    endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    endpoint: `https://${env.R2_ACCOUNT_ID.trim()}.r2.cloudflarestorage.com`,
     forcePathStyle: true,
     credentials: {
       accessKeyId: env.R2_ACCESS_KEY_ID,
@@ -155,11 +178,19 @@ export function createR2Service(
         return { uploadUrl, key, cacheControl: IMMUTABLE_CACHE_CONTROL };
       }
 
+      if (
+        input.thumbSizeBytes !== undefined &&
+        (!Number.isFinite(input.thumbSizeBytes) || input.thumbSizeBytes <= 0 || input.thumbSizeBytes > MAX_THUMB_BYTES)
+      ) {
+        throw new Error("La miniatura supera el límite de 2 MB");
+      }
+
       const thumbKey = `thumbs/${id}.jpg`;
       const putThumb = new PutObjectCommand({
         Bucket: env.R2_BUCKET_NAME,
         Key: thumbKey,
         ContentType: "image/jpeg",
+        ...(input.thumbSizeBytes !== undefined ? { ContentLength: input.thumbSizeBytes } : {}),
         CacheControl: IMMUTABLE_CACHE_CONTROL,
       });
       const thumbUploadUrl = await getSignedUrl(client, putThumb, {
@@ -256,19 +287,24 @@ export function createR2Service(
 export async function verifyR2Connection(
   config: CustomR2Config
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const validated = customR2ConfigSchema.safeParse(config);
+  if (!validated.success) {
+    return { ok: false, error: validated.error.issues[0]?.message ?? "Configuración de R2 inválida" };
+  }
+  const clean = validated.data;
   try {
     const client = new S3Client({
       region: "auto",
-      endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
+      endpoint: `https://${clean.accountId}.r2.cloudflarestorage.com`,
       forcePathStyle: true,
       credentials: {
-        accessKeyId: config.accessKeyId,
-        secretAccessKey: config.secretAccessKey,
+        accessKeyId: clean.accessKeyId,
+        secretAccessKey: clean.secretAccessKey,
       },
       requestChecksumCalculation: "WHEN_REQUIRED",
       responseChecksumValidation: "WHEN_REQUIRED",
     });
-    await client.send(new HeadBucketCommand({ Bucket: config.bucketName }));
+    await client.send(new HeadBucketCommand({ Bucket: clean.bucketName }));
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Error desconocido";
@@ -277,17 +313,52 @@ export async function verifyR2Connection(
 }
 
 const customR2Cache = new Map<string, R2Service>();
+const FRAME_R2_META_TTL_MS = 10 * 60 * 1000;
+const frameR2MetaCache = new Map<string, { r2ConfigEnc: string | null; expiresAt: number }>();
+
+export function getCachedFrameR2Meta(frameId: string, nowMs: number = Date.now()): { hit: true; r2ConfigEnc: string | null } | { hit: false } {
+  const entry = frameR2MetaCache.get(frameId);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= nowMs) {
+    frameR2MetaCache.delete(frameId);
+    return { hit: false };
+  }
+  return { hit: true, r2ConfigEnc: entry.r2ConfigEnc };
+}
+
+export function setCachedFrameR2Meta(frameId: string, r2ConfigEnc: string | null, nowMs: number = Date.now()): void {
+  frameR2MetaCache.set(frameId, { r2ConfigEnc, expiresAt: nowMs + FRAME_R2_META_TTL_MS });
+}
+
+export function invalidateFrameR2Cache(frameId?: string): void {
+  if (frameId) {
+    frameR2MetaCache.delete(frameId);
+  } else {
+    frameR2MetaCache.clear();
+  }
+}
 
 export function resolveR2ForFrame(
   frame: Pick<FrameRecord, "id" | "r2ConfigEnc"> | null | undefined,
   defaultR2: R2Service,
-  sessionSecret: string
+  encryptionSecret: string,
+  fallbackSecret?: string
 ): { r2: R2Service; storageGroup: string; hasCustomR2: boolean; bucketLabel: string | null } {
   if (!frame?.r2ConfigEnc) {
     return { r2: defaultR2, storageGroup: "instance", hasCustomR2: false, bucketLabel: null };
   }
-  const decoded = decryptJsonSecret<CustomR2Config>(frame.r2ConfigEnc, sessionSecret);
-  if (!decoded || !decoded.accountId || !decoded.bucketName || !decoded.accessKeyId || !decoded.secretAccessKey) {
+  let decoded = decryptJsonSecret<CustomR2Config>(frame.r2ConfigEnc, encryptionSecret);
+  if (!decoded && fallbackSecret && fallbackSecret !== encryptionSecret) {
+    decoded = decryptJsonSecret<CustomR2Config>(frame.r2ConfigEnc, fallbackSecret);
+  }
+  if (
+    !decoded ||
+    !decoded.accountId ||
+    !decoded.bucketName ||
+    !decoded.accessKeyId ||
+    !decoded.secretAccessKey ||
+    !R2_SAFE_HOST_LABEL_REGEX.test(decoded.accountId.trim())
+  ) {
     return { r2: defaultR2, storageGroup: "instance", hasCustomR2: false, bucketLabel: null };
   }
 

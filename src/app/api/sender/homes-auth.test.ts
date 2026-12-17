@@ -332,13 +332,29 @@ describe("lightweight accounts, shared Homes (N:M), invites, RBAC, BYO-R2 & per-
     );
     expect(martaNoR2.status).toBe(400);
 
-    // Test R2 connection endpoint works
+    // Rejects SSRF-like / malformed accountId on test-r2 and frame creation
+    const ssrfTestR2 = await postTestR2(
+      new Request("http://localhost/api/sender/frames/test-r2", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: martaCookie },
+        body: JSON.stringify({
+          accountId: "evil.example.com/#",
+          bucketName: "abuelos-r2",
+          accessKeyId: "marta-key-1234",
+          secretAccessKey: "marta-super-secret-value",
+        }),
+      })
+    );
+    expect(ssrfTestR2.status).toBe(400);
+    expect(verifyCustomR2Mock).not.toHaveBeenCalled();
+
+    // Test R2 connection endpoint works with valid 32-char Cloudflare hex accountId
     const testR2Res = await postTestR2(
       new Request("http://localhost/api/sender/frames/test-r2", {
         method: "POST",
         headers: { "Content-Type": "application/json", cookie: martaCookie },
         body: JSON.stringify({
-          accountId: "marta-acc-1234",
+          accountId: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
           bucketName: "abuelos-r2",
           accessKeyId: "marta-key-1234",
           secretAccessKey: "marta-super-secret-value",
@@ -356,7 +372,7 @@ describe("lightweight accounts, shared Homes (N:M), invites, RBAC, BYO-R2 & per-
         body: JSON.stringify({
           name: "Casa Abuelos",
           r2Config: {
-            accountId: "marta-acc-1234",
+            accountId: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
             bucketName: "abuelos-r2",
             accessKeyId: "marta-key-1234",
             secretAccessKey: "marta-super-secret-value",

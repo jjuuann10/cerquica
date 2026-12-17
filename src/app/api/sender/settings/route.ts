@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  getEncryptionSecret,
   getSessionSecret,
   requireFrameAccess,
   resolveSenderAuth,
@@ -121,7 +122,7 @@ export async function PATCH(request: Request) {
 
   const settings = await repo.updateSettings(updatePatch, { bumpSync: true, frameId: frameIdOrError });
   const frame = await repo.getFrameById(frameIdOrError);
-  const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+  const frameR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), getSessionSecret()).r2;
   await publishSyncBestEffort(frameR2, settings.syncVersion, null, {
     frameId: frameIdOrError,
     reloadNonce: settings.reloadNonce,

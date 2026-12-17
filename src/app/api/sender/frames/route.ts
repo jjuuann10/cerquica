@@ -1,22 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { HomeRole } from "@/db/repository";
-import { getSessionSecret, resolveSenderAuth } from "@/lib/auth";
+import { getEncryptionSecret, getSessionSecret, resolveSenderAuth } from "@/lib/auth";
 import { encryptJsonSecret } from "@/lib/crypto";
-import { resolveR2ForFrame } from "@/lib/r2";
+import { customR2ConfigSchema, resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
-
-const r2ConfigSchema = z.object({
-  accountId: z.string().trim().min(4).max(100),
-  bucketName: z.string().trim().min(2).max(100),
-  accessKeyId: z.string().trim().min(4).max(150),
-  secretAccessKey: z.string().trim().min(4).max(200),
-});
 
 const createFrameSchema = z.object({
   name: z.string().trim().min(1, "El nombre es obligatorio").max(40),
   recipientLabel: z.string().trim().min(1).max(40).optional(),
-  r2Config: r2ConfigSchema.nullable().optional(),
+  r2Config: customR2ConfigSchema.nullable().optional(),
 });
 
 function resolveEffectivePairCode(pairCode: string, isDefault: boolean): string {
@@ -31,7 +24,8 @@ export async function GET(request: Request) {
   const auth = await resolveSenderAuth(request, repo);
   if (auth instanceof NextResponse) return auth;
 
-  const secret = getSessionSecret();
+  const encSecret = getEncryptionSecret();
+  const fallbackSecret = getSessionSecret();
   const listWithRoles: Array<{
     frame: Awaited<ReturnType<typeof repo.listFrames>>[number];
     role: HomeRole;
@@ -45,7 +39,7 @@ export async function GET(request: Request) {
         repo.getSettings(f.id),
         repo.listFrameMembers(f.id),
       ]);
-      const r2Info = resolveR2ForFrame(f, r2, secret);
+      const r2Info = resolveR2ForFrame(f, r2, encSecret, fallbackSecret);
       return {
         id: f.id,
         name: f.name,
@@ -109,13 +103,14 @@ export async function POST(request: Request) {
   }
 
   let r2ConfigEnc: string | null = null;
-  const secret = getSessionSecret();
+  const encSecret = getEncryptionSecret();
+  const fallbackSecret = getSessionSecret();
   if (customR2) {
     const check = await verifyCustomR2(customR2);
     if (!check.ok) {
       return NextResponse.json({ error: check.error }, { status: 400 });
     }
-    r2ConfigEnc = encryptJsonSecret(customR2, secret);
+    r2ConfigEnc = encryptJsonSecret(customR2, encSecret);
   }
 
   const { frame, settings } = await repo.createFrame({
@@ -126,7 +121,7 @@ export async function POST(request: Request) {
     ownerDisplayName: auth.user?.displayName,
   });
 
-  const frameR2 = resolveR2ForFrame(frame, r2, secret);
+  const frameR2 = resolveR2ForFrame(frame, r2, encSecret, fallbackSecret);
   await publishSyncBestEffort(frameR2.r2, settings.syncVersion, null, {
     frameId: frame.id,
     reloadNonce: settings.reloadNonce,

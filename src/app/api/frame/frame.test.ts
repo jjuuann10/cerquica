@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryRepository, type CerquicaRepository } from "@/db/repository";
-import { FRAME_COOKIE, signSessionToken } from "@/lib/auth";
-import type { R2Service } from "@/lib/r2";
+import { DEFAULT_FRAME_ID } from "@/db/schema";
+import { FRAME_COOKIE, signSessionToken, verifySessionToken } from "@/lib/auth";
+import { invalidateFrameR2Cache, type R2Service } from "@/lib/r2";
 import { resetRuntimeForTests, setRuntimeForTests } from "@/lib/runtime";
 import { POST as postPin } from "./pin/route";
 import { POST as postReaction } from "./reactions/route";
 import { POST as postSeen } from "./seen/route";
 import { GET as getState } from "./state/route";
+import { GET as getSync } from "./sync/route";
 import { POST as postWelcomeOpen } from "./welcome-open/route";
 
 const SECRET = "f".repeat(40);
@@ -122,5 +124,34 @@ describe("frame API routes", () => {
     // Crucial: a heart like must NOT claim lastPushSentAt / throttle slot
     const settingsAfterHeart = await repo.getSettings();
     expect(settingsAfterHeart.lastPushSentAt).toBeNull();
+  });
+
+  it("performs ZERO Neon queries on /api/frame/sync when frame cookie carries r2Mode=instance, and upgrades legacy cookies on /state", async () => {
+    invalidateFrameR2Cache();
+
+    // 1. Legacy cookie without r2Mode gets upgraded on /api/frame/state
+    const stateRes = await getState(
+      new Request("http://localhost/api/frame/state", { headers: { cookie: frameCookieHeader } })
+    );
+    expect(stateRes.status).toBe(200);
+    const setCookie = stateRes.headers.get("set-cookie") ?? "";
+    const match = new RegExp(`${FRAME_COOKIE}=([^;]+)`).exec(setCookie);
+    expect(match).not.toBeNull();
+    const upgradedToken = match![1];
+    const verified = await verifySessionToken(upgradedToken, ["frame"], SECRET);
+    expect(verified?.r2Mode).toBe("instance");
+    expect(verified?.frameId).toBe(DEFAULT_FRAME_ID);
+
+    // 2. Subsequent /api/frame/sync polls with upgraded cookie NEVER touch Neon repo
+    const getFrameSpy = vi.spyOn(repo, "getFrameById");
+    const getDefSpy = vi.spyOn(repo, "getDefaultFrame");
+    const syncRes = await getSync(
+      new Request("http://localhost/api/frame/sync", {
+        headers: { cookie: `${FRAME_COOKIE}=${upgradedToken}` },
+      })
+    );
+    expect(syncRes.status).toBe(200);
+    expect(getFrameSpy).not.toHaveBeenCalled();
+    expect(getDefSpy).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
+import { getEncryptionSecret, getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
 import { resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
@@ -25,7 +25,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   const { syncVersion, reloadNonce } = await repo.triggerRemoteReload(id);
-  const frameR2 = resolveR2ForFrame(frame, r2, getSessionSecret());
+  const frameR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), getSessionSecret());
   await publishSyncBestEffort(frameR2.r2, syncVersion, null, {
     frameId: id,
     reloadNonce,

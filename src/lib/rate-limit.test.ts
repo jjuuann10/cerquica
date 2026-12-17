@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkAuthRateLimit, clearAuthRateLimit, resetAllRateLimits } from "./rate-limit";
+import { checkAuthRateLimit, clearAuthRateLimit, getClientIp, resetAllRateLimits } from "./rate-limit";
 
 describe("auth rate limiter", () => {
   it("blocks after 5 failed attempts within 15 minutes and resets after window or success", () => {
@@ -27,5 +27,15 @@ describe("auth rate limiter", () => {
     expect(checkAuthRateLimit(key, { maxAttempts: 5, windowMs: 15 * 60_000, now: base + 16 * 60_000 }).allowed).toBe(
       true
     );
+  });
+
+  it("prefers x-vercel-forwarded-for over spoofable x-forwarded-for", () => {
+    const req = new Request("http://localhost/api/auth/login", {
+      headers: {
+        "x-forwarded-for": "1.1.1.1",
+        "x-vercel-forwarded-for": "203.0.113.42, 10.0.0.1",
+      },
+    });
+    expect(getClientIp(req)).toBe("203.0.113.42");
   });
 });

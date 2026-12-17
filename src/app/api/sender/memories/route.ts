@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
 import {
+  getEncryptionSecret,
   getSessionSecret,
   requireFrameAccess,
   resolveSenderAuth,
@@ -142,11 +143,12 @@ export async function POST(request: Request) {
     ...(parsed.data.createdAt ? { createdAt: new Date(parsed.data.createdAt).toISOString() } : {}),
   });
 
-  const secret = getSessionSecret();
+  const encSecret = getEncryptionSecret();
+  const fallbackSecret = getSessionSecret();
   await Promise.all(
     syncVersions.map((sv, idx) => {
       const frame = resolvedFrames[idx];
-      const frameR2 = resolveR2ForFrame(frame, r2, secret).r2;
+      const frameR2 = resolveR2ForFrame(frame, r2, encSecret, fallbackSecret).r2;
       return publishSyncBestEffort(frameR2, sv.syncVersion, memories[idx]?.id ?? null, { frameId: sv.frameId });
     })
   );

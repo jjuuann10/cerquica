@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
-import { resolveR2ForFrame, validateUploadRequest } from "@/lib/r2";
+import { getEncryptionSecret, getSessionSecret, requireFrameAccess, resolveSenderAuth } from "@/lib/auth";
+import { MAX_THUMB_BYTES, resolveR2ForFrame, validateUploadRequest } from "@/lib/r2";
 import { getRuntime } from "@/lib/runtime";
 
 const uploadUrlSchema = z.object({
@@ -10,6 +10,7 @@ const uploadUrlSchema = z.object({
   mimeType: z.string().min(1),
   sizeBytes: z.number().int().positive(),
   includeThumb: z.boolean().default(true),
+  thumbSizeBytes: z.number().int().positive().max(MAX_THUMB_BYTES).optional(),
 });
 
 export async function POST(request: Request) {
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
     if (!frame) {
       return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
     }
-    targetR2 = resolveR2ForFrame(frame, r2, getSessionSecret()).r2;
+    targetR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), getSessionSecret()).r2;
   }
 
   const signed = await targetR2.createPresignedUpload(parsed.data);

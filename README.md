@@ -57,14 +57,23 @@
 
 ### 3. Variables de entorno y Vercel
 Copia `.env.example` a `.env.local` (o añádelas en tu proyecto de **Vercel**):
-- Genera `SESSION_SECRET`: `openssl rand -hex 32`
+- Genera `SESSION_SECRET` y `ENCRYPTION_KEY` (claves distintas): `openssl rand -hex 32`
 - Elige `SENDER_PASSWORD` (tu clave para `/enviar`) y `FRAME_PAIR_SECRET` (código para vincular la tablet).
 - *(Opcional, para recibir avisos de ❤️ en el móvil)* genera claves VAPID:
   ```bash
   npx web-push generate-vapid-keys
   ```
 
-### 4. Primer arranque (cuestionario en 4 pasos)
+### 4. Endurecimiento recomendado en producción (Vercel Firewall gratis)
+Para proteger tu instancia privada (0 € en plan Hobby) y evitar que bots o desconocidos consuman tu cuota:
+1. **Usa un subdominio `.vercel.app` privado/aleatorio** para tu familia (no publiques esa URL en tu repo ni en redes).
+2. **Mantén desactivado `r2.dev`** en Cloudflare R2 y **nunca subas `.env.local`** a Git.
+3. Añade estas **3 reglas gratuitas en Vercel → Firewall → Custom Rules**:
+   - **Rate limit en `/api/auth`:** limitar intentos por IP (p. ej. 5 req / 5 min → `429`).
+   - **Geo-blocking:** denegar o aplicar *Challenge* a tráfico que no venga de los países donde estáis tú y tu familia (p. ej. `ES` y tu país Erasmus).
+   - **Exigir cookie en `/api/frame` y `/api/media`:** bloquear en el Edge peticiones sin cookie `cerquica_` para frenar escáneres antes de ejecutar funciones.
+
+### 5. Primer arranque (cuestionario en 4 pasos)
 1. Abre `https://tu-cerquica.vercel.app/enviar` e inicia sesión con `SENDER_PASSWORD`.
 2. Completa el cuestionario de 4 pasos (tu nombre, nombres de tu familia, tu ciudad actual, ciudad de casa, fecha de vuelta y carta de estreno).
 3. En el paso 4 obtendrás el **enlace de emparejamiento** para la tablet.
