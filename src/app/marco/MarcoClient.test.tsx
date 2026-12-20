@@ -413,4 +413,40 @@ describe("MarcoClient", () => {
     expect(screen.getByText(/— Marta/i)).toBeInTheDocument();
     expect(screen.getByText(/Regalo de Marta/i)).toBeInTheDocument();
   });
+
+  it("applies directional slide animation on horizontal swipe and cleans up the outgoing slide", async () => {
+    const m1 = makeMemory("1", { caption: "Foto uno", createdAt: "2026-12-20T10:00:00Z" });
+    const m2 = makeMemory("2", { caption: "Foto dos", createdAt: "2026-12-21T10:00:00Z" });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(
+          JSON.stringify({ settings: makeSettings(), memories: [m2, m1], unreadQueue: [] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ weather: null }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MarcoClient r2PublicUrl="/api/media" />);
+    expect(await screen.findByText("Foto dos")).toBeInTheDocument();
+
+    const frameStage = screen.getByTestId("frame-stage");
+    // Swipe right-to-left -> next photo with slide-in-right / slide-out-left
+    fireEvent.touchStart(frameStage, { touches: [{ clientX: 300, clientY: 200 }] });
+    fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 120, clientY: 205 }] });
+
+    const outgoing = screen.getByTestId("slide-outgoing");
+    const current = screen.getByTestId("slide-current");
+    expect(outgoing.className).toContain("animate-frame-slide-out-left");
+    expect(current.className).toContain("animate-frame-slide-in-right");
+    expect(within(current).getByText("Foto uno")).toBeInTheDocument();
+
+    // After transition duration (~400ms), outgoing slide is unmounted
+    await waitFor(() => {
+      expect(screen.queryByTestId("slide-outgoing")).not.toBeInTheDocument();
+    });
+  });
 });

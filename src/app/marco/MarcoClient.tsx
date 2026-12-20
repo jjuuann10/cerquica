@@ -8,6 +8,7 @@ import {
   buildSlideshowDeck,
   NIGHT_WAKE_DURATION_MS,
   resolveFrameMode,
+  type SlideshowItem,
 } from "@/lib/frame-logic";
 import { loadCachedFrameState, saveCachedFrameState } from "@/lib/offline-store";
 import type { WeatherInfo } from "@/lib/weather";
@@ -29,6 +30,33 @@ interface MarcoClientProps {
 const SWIPE_UP_THRESHOLD_PX = 60;
 const SWIPE_HORIZONTAL_THRESHOLD_PX = 60;
 const COUNTDOWN_SLIDE_MS = 12_000;
+const FADE_TRANSITION_MS = 880;
+const SLIDE_TRANSITION_MS = 400;
+
+type SlideTransitionKind = "fade" | "slide-next" | "slide-prev";
+
+function getSlideshowItemKey(item: SlideshowItem): string {
+  return item.kind === "countdown" ? `countdown:${item.daysLeft}` : `memory:${item.memory.id}`;
+}
+
+function getTransitionClasses(kind: SlideTransitionKind): { incoming: string; outgoing: string } {
+  if (kind === "slide-next") {
+    return {
+      incoming: "animate-frame-slide-in-right",
+      outgoing: "animate-frame-slide-out-left",
+    };
+  }
+  if (kind === "slide-prev") {
+    return {
+      incoming: "animate-frame-slide-in-left",
+      outgoing: "animate-frame-slide-out-right",
+    };
+  }
+  return {
+    incoming: "animate-frame-fade-in",
+    outgoing: "animate-frame-fade-out",
+  };
+}
 
 function appendQueryParam(url: string, key: string, value?: string): string {
   if (!value) return url;
@@ -78,6 +106,11 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
   const [isOffline, setIsOffline] = useState(false);
 
   const [deckIndex, setDeckIndex] = useState(0);
+  const [slideTransition, setSlideTransition] = useState<{
+    outgoing: SlideshowItem;
+    kind: SlideTransitionKind;
+    id: number;
+  } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [globeOpen, setGlobeOpen] = useState(false);
@@ -94,6 +127,8 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
   const lastTapTimeRef = useRef<number>(0);
   const lastTouchTimeRef = useRef<number>(0);
   const heartIdRef = useRef<number>(0);
+  const transitionIdRef = useRef<number>(0);
+  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const menuTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -326,6 +361,55 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
   const currentItemKind = currentItem?.kind ?? null;
   const currentMemoryId = currentMemory?.id ?? null;
 
+  const goToDeckIndex = useCallback(
+    (nextIndex: number, kind: SlideTransitionKind) => {
+      if (deck.length === 0) return;
+      const targetIndex = ((nextIndex % deck.length) + deck.length) % deck.length;
+      const nextItem = deck[targetIndex] ?? null;
+      if (
+        currentItem &&
+        nextItem &&
+        getSlideshowItemKey(currentItem) !== getSlideshowItemKey(nextItem)
+      ) {
+        if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+        const id = ++transitionIdRef.current;
+        setSlideTransition({ outgoing: currentItem, kind, id });
+        transitionTimerRef.current = setTimeout(
+          () => {
+            setSlideTransition((prev) => (prev?.id === id ? null : prev));
+            transitionTimerRef.current = null;
+          },
+          kind === "fade" ? FADE_TRANSITION_MS : SLIDE_TRANSITION_MS
+        );
+      }
+      setDeckIndex(targetIndex);
+    },
+    [currentItem, deck]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    };
+  }, []);
+
+  // Silently preload adjacent photos so crossfade and swipe transitions never flash black
+  useEffect(() => {
+    if (frameState?.mode !== "frame" || deck.length <= 1 || typeof Image === "undefined") return;
+    const indices = [
+      (safeIndex + 1) % deck.length,
+      (safeIndex - 1 + deck.length) % deck.length,
+    ];
+    for (const idx of indices) {
+      const candidate = deck[idx];
+      if (candidate?.kind === "memory" && candidate.memory.type === "photo" && candidate.memory.mediaKey) {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.src = `${r2PublicUrl}/${candidate.memory.mediaKey}`;
+      }
+    }
+  }, [deck, frameState?.mode, r2PublicUrl, safeIndex]);
+
   // Auto-advance slideshow in normal frame mode (keyed on stable primitives, immune to 30s clock tick)
   useEffect(() => {
     if (
@@ -346,7 +430,7 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
         : Math.max(8, slideshowIntervalSec) * 1000;
 
     const id = setTimeout(() => {
-      setDeckIndex((idx) => (idx + 1) % deck.length);
+      goToDeckIndex(safeIndex + 1, "fade");
     }, durationMs);
     return () => clearTimeout(id);
   }, [
@@ -361,6 +445,7 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
     currentItemKind,
     currentMemoryId,
     safeIndex,
+    goToDeckIndex,
   ]);
 
   // Menu auto-hide after 12s
@@ -518,7 +603,7 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
     closeMenu();
     setVideoUnmuted(false);
     const idx = deck.findIndex((item) => item.kind === "memory" && item.memory.id === memoryId);
-    if (idx !== -1) setDeckIndex(idx);
+    if (idx !== -1) goToDeckIndex(idx, "fade");
   };
 
   const hasOverlayOpen = menuOpen || galleryOpen || globeOpen || replayingLetter;
@@ -545,7 +630,7 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
     }
     if (Math.abs(dx) >= SWIPE_HORIZONTAL_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) && deck.length > 1) {
       setVideoUnmuted(false);
-      setDeckIndex((idx) => (dx < 0 ? (idx + 1) % deck.length : (idx - 1 + deck.length) % deck.length));
+      goToDeckIndex(dx < 0 ? safeIndex + 1 : safeIndex - 1, dx < 0 ? "slide-next" : "slide-prev");
       return;
     }
 
@@ -678,6 +763,49 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
     );
   }
 
+  const renderDeckSlide = (item: SlideshowItem, interactive: boolean) => {
+    if (item.kind === "countdown") {
+      return (
+        <PostalCuentaAtras
+          daysLeft={item.daysLeft}
+          senderName={settings.senderName}
+          recipientLabel={settings.recipientLabel}
+          erasmusCity={settings.erasmusCity}
+        />
+      );
+    }
+    return (
+      <VisorCuadro
+        memory={item.memory}
+        senderName={settings.senderName}
+        r2PublicUrl={r2PublicUrl}
+        isOffline={isOffline}
+        videoUnmuted={interactive ? videoUnmuted : false}
+        onToggleVideoSound={interactive ? () => setVideoUnmuted((u) => !u) : () => {}}
+        onVideoEnded={
+          interactive
+            ? () => {
+                setVideoUnmuted(false);
+                if (deck.length > 1) goToDeckIndex(safeIndex + 1, "fade");
+              }
+            : () => {}
+        }
+        onVideoError={
+          interactive
+            ? () => {
+                setVideoUnmuted(false);
+                if (deck.length > 1) {
+                  setTimeout(() => goToDeckIndex(safeIndex + 1, "fade"), 3500);
+                }
+              }
+            : () => {}
+        }
+      />
+    );
+  };
+
+  const activeTransitionClasses = slideTransition ? getTransitionClasses(slideTransition.kind) : null;
+
   return (
     <main
       data-testid="frame-stage"
@@ -696,32 +824,26 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
           </p>
           <p className="mt-3 text-sm text-paper/50">Desliza hacia arriba para abrir el menú</p>
         </div>
-      ) : currentItem.kind === "countdown" ? (
-        <PostalCuentaAtras
-          daysLeft={currentItem.daysLeft}
-          senderName={settings.senderName}
-          recipientLabel={settings.recipientLabel}
-          erasmusCity={settings.erasmusCity}
-        />
       ) : (
-        <VisorCuadro
-          memory={currentItem.memory}
-          senderName={settings.senderName}
-          r2PublicUrl={r2PublicUrl}
-          isOffline={isOffline}
-          videoUnmuted={videoUnmuted}
-          onToggleVideoSound={() => setVideoUnmuted((u) => !u)}
-          onVideoEnded={() => {
-            setVideoUnmuted(false);
-            if (deck.length > 1) setDeckIndex((idx) => (idx + 1) % deck.length);
-          }}
-          onVideoError={() => {
-            setVideoUnmuted(false);
-            if (deck.length > 1) {
-              setTimeout(() => setDeckIndex((idx) => (idx + 1) % deck.length), 3500);
-            }
-          }}
-        />
+        <div className="relative h-full w-full overflow-hidden">
+          {slideTransition && (
+            <div
+              key={`out-${getSlideshowItemKey(slideTransition.outgoing)}-${slideTransition.id}`}
+              data-testid="slide-outgoing"
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 z-10 ${activeTransitionClasses?.outgoing ?? ""}`}
+            >
+              {renderDeckSlide(slideTransition.outgoing, false)}
+            </div>
+          )}
+          <div
+            key={getSlideshowItemKey(currentItem)}
+            data-testid="slide-current"
+            className={`absolute inset-0 z-20 ${activeTransitionClasses?.incoming ?? ""}`}
+          >
+            {renderDeckSlide(currentItem, true)}
+          </div>
+        </div>
       )}
 
       {/* Subtle anti-forget hint on single tap */}
