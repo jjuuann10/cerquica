@@ -485,7 +485,14 @@ export function FormularioMedia({
         <>
           <div className="relative overflow-hidden rounded-3xl border border-paper/15 bg-[#1F1A19] p-3">
             {singleItem.kind === "video" ? (
-              <video src={singleItem.previewUrl} controls playsInline className="max-h-72 w-full rounded-2xl object-contain" />
+              <>
+                <video src={singleItem.previewUrl} controls playsInline className="max-h-72 w-full rounded-2xl object-contain" />
+                {(singleItem.file.type === "video/quicktime" || singleItem.file.name.toLowerCase().endsWith(".mov")) && (
+                  <p className="mt-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200/90">
+                    Aviso: este vídeo es <code>.mov</code> (iPhone). Si está en 4K o HEVC, algunos marcos Android no pueden reproducirlo — en iPhone funciona mejor en 1080p / «Más compatible» (MP4).
+                  </p>
+                )}
+              </>
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={singleItem.previewUrl} alt="Vista previa" className="max-h-72 w-full rounded-2xl object-contain" />

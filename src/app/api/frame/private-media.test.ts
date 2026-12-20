@@ -46,6 +46,14 @@ beforeEach(async () => {
         status: 206 as const,
       };
     }
+    if (key.endsWith(".mov")) {
+      return {
+        body: bytesStream(payload),
+        contentType: "video/quicktime",
+        contentLength: payload.byteLength,
+        status: 200 as const,
+      };
+    }
     return {
       body: bytesStream(payload),
       contentType: "image/webp",
@@ -175,6 +183,36 @@ describe("private R2 media & sync endpoints", () => {
       { params: Promise.resolve({ key: ["media", "clip-123.mp4"] }) }
     );
     expect(badRangeRes.status).toBe(416);
+
+    // QuickTime .mov is normalized to video/mp4 on Android/Chrome but kept as video/quicktime on Safari
+    await repo.createMemory({
+      type: "video",
+      mediaKey: "media/iphone-clip.mov",
+      mimeType: "video/quicktime",
+    });
+    const androidMov = await getMedia(
+      new Request("http://localhost/api/media/media/iphone-clip.mov", {
+        headers: {
+          cookie: frameCookie,
+          "user-agent": "Mozilla/5.0 (Linux; Android 13; RMX3151) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36",
+        },
+      }),
+      { params: Promise.resolve({ key: ["media", "iphone-clip.mov"] }) }
+    );
+    expect(androidMov.status).toBe(200);
+    expect(androidMov.headers.get("content-type")).toBe("video/mp4");
+
+    const safariMov = await getMedia(
+      new Request("http://localhost/api/media/media/iphone-clip.mov", {
+        headers: {
+          cookie: frameCookie,
+          "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
+        },
+      }),
+      { params: Promise.resolve({ key: ["media", "iphone-clip.mov"] }) }
+    );
+    expect(safariMov.status).toBe(200);
+    expect(safariMov.headers.get("content-type")).toBe("video/quicktime");
 
     const sRes = await getSync(new Request("http://localhost/api/frame/sync", { headers: { cookie: frameCookie } }));
     expect(sRes.status).toBe(200);

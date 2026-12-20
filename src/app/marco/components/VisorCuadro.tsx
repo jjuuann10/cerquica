@@ -40,9 +40,11 @@ export function VisorCuadro({
 }: VisorCuadroProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoFailed, setVideoFailed] = useState(false);
+  const [videoErrorHint, setVideoErrorHint] = useState<string | null>(null);
 
   useEffect(() => {
     setVideoFailed(false);
+    setVideoErrorHint(null);
   }, [memory.id]);
 
   useEffect(() => {
@@ -123,8 +125,8 @@ export function VisorCuadro({
             <div className="relative flex h-full w-full items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={thumbUrl} crossOrigin="anonymous" alt={memory.caption ?? "Vídeo"} className="h-full w-full object-cover opacity-70" />
-              <span className="absolute rounded-full bg-canvas/80 px-5 py-2 text-sm text-paper">
-                {isOffline ? "Vídeo disponible con Wi-Fi" : "No se pudo reproducir el vídeo"}
+              <span className="absolute max-w-md rounded-2xl bg-canvas/85 px-5 py-2.5 text-center text-sm text-paper backdrop-blur">
+                {isOffline ? "Vídeo disponible con Wi-Fi" : (videoErrorHint ?? "No se pudo reproducir el vídeo")}
               </span>
             </div>
           ) : (
@@ -140,7 +142,18 @@ export function VisorCuadro({
               onEnded={() => {
                 if (videoUnmuted) onVideoEnded();
               }}
-              onError={() => {
+              onError={(e) => {
+                const code = e.currentTarget.error?.code;
+                const maxEdge = Math.max(memory.width ?? 0, memory.height ?? 0);
+                const is4k = maxEdge > 2048;
+                const isMov = memory.mimeType === "video/quicktime" || memory.mediaKey?.toLowerCase().endsWith(".mov");
+                if (is4k && (code === 3 || code === 4 || !code)) {
+                  setVideoErrorHint("Vídeo en 4K no soportado por esta pantalla (súbelo en 1080p MP4)");
+                } else if (isMov && (code === 3 || code === 4 || !code)) {
+                  setVideoErrorHint("Formato .mov no compatible en esta pantalla (súbelo en MP4)");
+                } else {
+                  setVideoErrorHint("No se pudo reproducir el vídeo");
+                }
                 setVideoFailed(true);
                 onVideoError();
               }}

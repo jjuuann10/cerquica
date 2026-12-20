@@ -10,6 +10,30 @@ import { getRuntime } from "@/lib/runtime";
 
 const PRIVATE_MEDIA_CACHE_CONTROL = "private, max-age=31536000, immutable";
 
+function isAppleSafariUserAgent(userAgent: string | null): boolean {
+  if (!userAgent) return false;
+  const ua = userAgent.toLowerCase();
+  return (
+    ua.includes("safari") &&
+    !ua.includes("android") &&
+    !ua.includes("chrome") &&
+    !ua.includes("crios") &&
+    !ua.includes("chromium") &&
+    !ua.includes("edg") &&
+    !ua.includes("firefox") &&
+    !ua.includes("fxios")
+  );
+}
+
+function resolveMediaContentType(storedType: string, userAgent: string | null): string {
+  // Android Chrome / WebView rejects `video/quicktime` under `nosniff`, even when FFmpeg can demux
+  // H.264/HEVC inside a `.mov` container as `video/mp4`. Keep `video/quicktime` for native Safari.
+  if (storedType.toLowerCase() === "video/quicktime" && !isAppleSafariUserAgent(userAgent)) {
+    return "video/mp4";
+  }
+  return storedType;
+}
+
 export async function GET(request: Request, context: { params: Promise<{ key: string[] }> }) {
   const { repo, r2 } = getRuntime();
   const auth = await resolveFrameAuth(request, repo);
@@ -51,12 +75,13 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
       if (!obj) {
         return NextResponse.json({ error: "Archivo no encontrado" }, { status: 404 });
       }
+      const contentType = resolveMediaContentType(obj.contentType, request.headers.get("user-agent"));
       const headers = new Headers({
-        "Content-Type": obj.contentType,
+        "Content-Type": contentType,
         "Cache-Control": PRIVATE_MEDIA_CACHE_CONTROL,
         "Accept-Ranges": "bytes",
         "X-Content-Type-Options": "nosniff",
-        Vary: "Cookie",
+        Vary: "Cookie, User-Agent",
       });
       if (obj.contentLength !== undefined) {
         headers.set("Content-Length", String(obj.contentLength));

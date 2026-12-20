@@ -1,7 +1,16 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
-import { clampGlobeZoom, findNearestPin, GloboInteractivo, MAX_GLOBE_ZOOM, MIN_GLOBE_ZOOM } from "./GloboInteractivo";
+import {
+  clampGlobeZoom,
+  computeEffectiveDpr,
+  findNearestPin,
+  GloboInteractivo,
+  HIGH_DETAIL_ZOOM_THRESHOLD,
+  MAX_GLOBE_ZOOM,
+  MIN_GLOBE_ZOOM,
+  selectGlobeDetailLevel,
+} from "./GloboInteractivo";
 
 const SETTINGS: FrameSettingsRecord = {
   frameId: "00000000-0000-4000-8000-000000000001",
@@ -140,5 +149,127 @@ describe("GloboInteractivo", () => {
     }
     expect(screen.getByText(`${MAX_GLOBE_ZOOM.toFixed(1)}×`)).toBeInTheDocument();
     expect(zoomIn).toBeDisabled();
+  });
+
+  it("selects adaptive LOD (110m while moving or low zoom; 50m only when settled at >= 2.5x) and caps DPR", () => {
+    expect(HIGH_DETAIL_ZOOM_THRESHOLD).toBe(2.5);
+    expect(selectGlobeDetailLevel(1.5, true, true)).toBe("110m");
+    expect(selectGlobeDetailLevel(2.49, true, true)).toBe("110m");
+    expect(selectGlobeDetailLevel(4.0, false, true)).toBe("110m");
+    expect(selectGlobeDetailLevel(4.0, true, false)).toBe("110m");
+    expect(selectGlobeDetailLevel(2.5, true, true)).toBe("50m");
+    expect(selectGlobeDetailLevel(8.0, true, true)).toBe("50m");
+
+    expect(computeEffectiveDpr(3, false)).toBe(1.5);
+    expect(computeEffectiveDpr(2.75, false)).toBe(1.5);
+    expect(computeEffectiveDpr(1.25, false)).toBe(1.25);
+    expect(computeEffectiveDpr(3, true)).toBe(1.75);
+    expect(computeEffectiveDpr(2, true)).toBe(1.75);
+    expect(computeEffectiveDpr(1, true)).toBe(1);
+    expect(computeEffectiveDpr(0, true)).toBe(1);
+  });
+
+  it("renders on demand instead of running an infinite idle 60fps rAF loop", () => {
+    vi.useFakeTimers();
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    const flushRafOnce = () => {
+      const pending = rafQueue.splice(0, rafQueue.length);
+      for (const cb of pending) cb(performance.now());
+    };
+
+    try {
+      render(
+        <GloboInteractivo
+          memories={MEMORIES}
+          settings={SETTINGS}
+          r2PublicUrl="https://cdn.example.com"
+          onSelectMemory={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+
+      // Initial mount schedules a single coalesced frame
+      expect(rafQueue.length).toBe(1);
+      flushRafOnce();
+
+      // Once drawn and idle, NO additional rAF is scheduled
+      expect(rafQueue.length).toBe(0);
+
+      // Clicking zoom triggers on-demand animation frames until target is reached, then stops after settle
+      fireEvent.click(screen.getByRole("button", { name: /Acercar/i }));
+      expect(rafQueue.length).toBe(1);
+
+      let safety = 0;
+      while (rafQueue.length > 0 && safety < 100) {
+        flushRafOnce();
+        safety += 1;
+      }
+      expect(safety).toBeGreaterThan(0);
+      expect(safety).toBeLessThan(100);
+      expect(rafQueue.length).toBe(0);
+
+      // Settle timer fires one final crisp redraw and stops completely
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(rafQueue.length).toBe(1);
+      flushRafOnce();
+      expect(rafQueue.length).toBe(0);
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("updates zoom badge directly during pinch touchMove and syncs zoom controls on touchEnd", () => {
+    const { container } = render(
+      <GloboInteractivo
+        memories={MEMORIES}
+        settings={SETTINGS}
+        r2PublicUrl="https://cdn.example.com"
+        onSelectMemory={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const canvas = container.querySelector("canvas");
+    expect(canvas).not.toBeNull();
+
+    // Start 2-finger pinch 100px apart (initial zoom 1.5x)
+    fireEvent.touchStart(canvas!, {
+      touches: [
+        { clientX: 100, clientY: 200 },
+        { clientX: 200, clientY: 200 },
+      ],
+    });
+
+    // Spread fingers to 300px apart -> 3x scale -> 4.5x zoom
+    fireEvent.touchMove(canvas!, {
+      touches: [
+        { clientX: 50, clientY: 200 },
+        { clientX: 350, clientY: 200 },
+      ],
+    });
+    expect(screen.getByText("4.5×")).toBeInTheDocument();
+
+    // Spread further to hit MAX_GLOBE_ZOOM (12.0x)
+    fireEvent.touchMove(canvas!, {
+      touches: [
+        { clientX: 0, clientY: 200 },
+        { clientX: 1000, clientY: 200 },
+      ],
+    });
+    expect(screen.getByText(`${MAX_GLOBE_ZOOM.toFixed(1)}×`)).toBeInTheDocument();
+
+    // Lift fingers -> React zoom state syncs and disables zoom-in button
+    fireEvent.touchEnd(canvas!, { touches: [] });
+    expect(screen.getByRole("button", { name: /Acercar/i })).toBeDisabled();
   });
 });
