@@ -6,6 +6,12 @@ export async function middleware(request: NextRequest) {
   const secret = process.env.SESSION_SECRET;
 
   if (pathname === "/marco" && searchParams.has("pair")) {
+    if (secret) {
+      const existingFrame = request.cookies.get(FRAME_COOKIE)?.value;
+      if (await verifySessionToken(existingFrame, ["frame"], secret)) {
+        return NextResponse.redirect(new URL("/marco", request.url));
+      }
+    }
     const pairCode = searchParams.get("pair") ?? "";
     const target = new URL(`/api/auth/pair?pair=${encodeURIComponent(pairCode)}`, request.url);
     return NextResponse.redirect(target);
