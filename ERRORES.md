@@ -57,3 +57,8 @@ Documento vivo donde se registran los fallos detectados durante el desarrollo, p
   2. El cooldown global de 60 s bloqueaba avisos reales cuando dos familiares pulsaban seguidos (por ejemplo con 15–30 s de diferencia).
   3. `/enviar` no refrescaba el registro de `/sw.js` al abrirse ni tenía un botón de diagnóstico para renovar o probar la suscripción push.
 - **Solución:** Se añadió `{ TTL: 86400, urgency: "high" }` y logging detallado de errores APNs en `src/lib/notifications.ts`, se redujo el cooldown a 10 s, se añadió `POST /api/sender/push/test` + botón *«Probar aviso»* y renovación limpia de suscripción en `PanelMarco.tsx`, y se registra `/sw.js` al cargar `/enviar`.
+
+## 10. Fotos invisibles en España durante partidos de LaLiga (bloqueo ISP a Cloudflare R2)
+- **Síntoma:** La app y los textos del marco cargaban con normalidad desde `<tu-instancia-privada>.vercel.app`, pero ninguna foto nueva aparecía en pantalla.
+- **Causa raíz:** `/api/media/[...key]` devolvía una redirección `302` hacia `*.r2.cloudflarestorage.com`, cuyas IPs bloquean periódicamente los operadores españoles durante jornadas de LaLiga (timeout TCP en puerto 443 desde casa).
+- **Solución:** Se añadió `getObject` en `src/lib/r2.ts` (y `src/lib/dev-demo.ts`) y `/api/media/[...key]` hace streaming proxy directo desde Vercel (`200 OK` para fotos/miniaturas y `206 Partial Content` con rango acotado a 3,5 MB para vídeos), con `Cache-Control: private, max-age=31536000, immutable` para que el Service Worker las guarde una sola vez localmente y el marco no dependa jamás de conectar directo a IPs de Cloudflare R2 desde España.

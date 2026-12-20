@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryRepository, type CerquicaRepository } from "@/db/repository";
 import { FRAME_COOKIE, SENDER_COOKIE, signSessionToken } from "@/lib/auth";
-import type { R2Service } from "@/lib/r2";
+import { R2RangeNotSatisfiableError, type R2Service } from "@/lib/r2";
 import { resetRuntimeForTests, setRuntimeForTests } from "@/lib/runtime";
 import { GET as getMedia } from "../media/[...key]/route";
 import { GET as getSync } from "./sync/route";
@@ -11,6 +11,16 @@ const ORIG_ENV = { ...process.env };
 let frameCookie = "";
 let senderCookie = "";
 let repo: CerquicaRepository;
+let getObjectMock: ReturnType<typeof vi.fn>;
+
+function bytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
 
 beforeEach(async () => {
   process.env.SESSION_SECRET = SECRET;
@@ -19,9 +29,35 @@ beforeEach(async () => {
   senderCookie = `${SENDER_COOKIE}=${await signSessionToken("sender", SECRET, 3600)}`;
 
   repo = createInMemoryRepository();
+  getObjectMock = vi.fn(async (key: string, options?: { range?: string }) => {
+    if (key.includes("missing")) return null;
+    const payload = new TextEncoder().encode(`bytes:${key}`);
+    if (options?.range) {
+      if (options.range === "bytes=99999-3599998") {
+        throw new R2RangeNotSatisfiableError();
+      }
+      const slice = payload.subarray(0, 5);
+      return {
+        body: bytesStream(slice),
+        contentType: "video/mp4",
+        contentLength: slice.byteLength,
+        contentRange: `bytes 0-4/${payload.byteLength}`,
+        etag: '"etag-1"',
+        status: 206 as const,
+      };
+    }
+    return {
+      body: bytesStream(payload),
+      contentType: "image/webp",
+      contentLength: payload.byteLength,
+      etag: '"etag-1"',
+      status: 200 as const,
+    };
+  });
   const r2: R2Service = {
     createPresignedUpload: vi.fn(),
     createPresignedReadUrl: vi.fn(async (key: string) => `https://signed.r2.example/${key}?sig=abc`),
+    getObject: getObjectMock,
     readSyncVersion: vi.fn(async () => ({ version: 9, latestMemoryId: null, updatedAt: "2026-12-25T10:00:00Z" })),
     publishSyncVersion: vi.fn(async () => {}),
     deleteKeys: vi.fn(async () => {}),
@@ -59,7 +95,7 @@ describe("private R2 media & sync endpoints", () => {
     expect(traversal.status).toBe(400);
   });
 
-  it("redirects authenticated /api/media requests for frame-owned media to presigned URL and denies other frame's media with 403", async () => {
+  it("streams authenticated /api/media requests directly from R2 (bypassing ISP R2 blocks) and denies other frame's media with 403", async () => {
     await repo.createMemory({
       type: "photo",
       mediaKey: "media/5ce4a37f-5e43-4d2e-b32f-198be771f254.webp",
@@ -81,9 +117,11 @@ describe("private R2 media & sync endpoints", () => {
       }),
       { params: Promise.resolve({ key: validKey }) }
     );
-    expect(mRes.status).toBe(302);
-    expect(mRes.headers.get("location")).toContain("https://signed.r2.example/media/5ce4a37f-5e43-4d2e-b32f-198be771f254.webp");
-    expect(mRes.headers.get("cache-control")).toContain("no-store");
+    expect(mRes.status).toBe(200);
+    expect(mRes.headers.get("content-type")).toBe("image/webp");
+    expect(mRes.headers.get("cache-control")).toContain("private");
+    expect(mRes.headers.get("accept-ranges")).toBe("bytes");
+    expect(await mRes.text()).toBe("bytes:media/5ce4a37f-5e43-4d2e-b32f-198be771f254.webp");
 
     // Default frame must NOT access secondFrame's media
     const crossFrameRes = await getMedia(
@@ -101,7 +139,42 @@ describe("private R2 media & sync endpoints", () => {
       }),
       { params: Promise.resolve({ key: ["media", "other-frame-photo.webp"] }) }
     );
-    expect(senderRes.status).toBe(302);
+    expect(senderRes.status).toBe(200);
+    expect(await senderRes.text()).toBe("bytes:media/other-frame-photo.webp");
+
+    // Video Range requests are clamped to safe chunk sizes and return 206 Partial Content
+    await repo.createMemory({
+      type: "video",
+      mediaKey: "media/clip-123.mp4",
+      mimeType: "video/mp4",
+    });
+    const rangeRes = await getMedia(
+      new Request("http://localhost/api/media/media/clip-123.mp4", {
+        headers: { cookie: frameCookie, range: "bytes=0-" },
+      }),
+      { params: Promise.resolve({ key: ["media", "clip-123.mp4"] }) }
+    );
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get("content-range")).toMatch(/^bytes 0-4\//);
+    expect(getObjectMock).toHaveBeenCalledWith("media/clip-123.mp4", { range: "bytes=0-3499999" });
+
+    // Missing object returns 404
+    const missingRes = await getMedia(
+      new Request("http://localhost/api/media/media/missing-file.jpg", {
+        headers: { cookie: senderCookie },
+      }),
+      { params: Promise.resolve({ key: ["media", "missing-file.jpg"] }) }
+    );
+    expect(missingRes.status).toBe(404);
+
+    // Invalid range returns 416
+    const badRangeRes = await getMedia(
+      new Request("http://localhost/api/media/media/clip-123.mp4", {
+        headers: { cookie: frameCookie, range: "bytes=99999-" },
+      }),
+      { params: Promise.resolve({ key: ["media", "clip-123.mp4"] }) }
+    );
+    expect(badRangeRes.status).toBe(416);
 
     const sRes = await getSync(new Request("http://localhost/api/frame/sync", { headers: { cookie: frameCookie } }));
     expect(sRes.status).toBe(200);

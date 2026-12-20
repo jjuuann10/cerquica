@@ -87,6 +87,51 @@ export interface R2ObjectInfo {
   lastModified: string | null;
 }
 
+export interface R2ObjectResponse {
+  body: ReadableStream<Uint8Array>;
+  contentType: string;
+  contentLength?: number;
+  contentRange?: string;
+  etag?: string;
+  status: 200 | 206;
+}
+
+export class R2RangeNotSatisfiableError extends Error {
+  constructor() {
+    super("Range Not Satisfiable");
+    this.name = "R2RangeNotSatisfiableError";
+  }
+}
+
+export const MAX_MEDIA_PROXY_RANGE_BYTES = 3_500_000;
+
+export function clampMediaRange(
+  rawRange: string | null | undefined,
+  maxChunkBytes: number = MAX_MEDIA_PROXY_RANGE_BYTES
+): string | undefined {
+  if (!rawRange) return undefined;
+  const trimmed = rawRange.trim();
+  const std = /^bytes=(\d+)-(\d*)$/i.exec(trimmed);
+  if (std) {
+    const start = Number(std[1]);
+    if (!Number.isSafeInteger(start) || start < 0) return undefined;
+    const requestedEnd = std[2] ? Number(std[2]) : null;
+    if (requestedEnd !== null && (!Number.isSafeInteger(requestedEnd) || requestedEnd < start)) {
+      return undefined;
+    }
+    const maxEnd = start + maxChunkBytes - 1;
+    const end = requestedEnd === null ? maxEnd : Math.min(requestedEnd, maxEnd);
+    return `bytes=${start}-${end}`;
+  }
+  const suffix = /^bytes=-(\d+)$/i.exec(trimmed);
+  if (suffix) {
+    const count = Number(suffix[1]);
+    if (!Number.isSafeInteger(count) || count <= 0) return undefined;
+    return `bytes=-${Math.min(count, maxChunkBytes)}`;
+  }
+  return undefined;
+}
+
 export interface CustomR2Config {
   accountId: string;
   bucketName: string;
@@ -109,6 +154,7 @@ export interface R2Service {
     thumbKey?: string;
   }>;
   createPresignedReadUrl(key: string, expiresInSec?: number): Promise<string>;
+  getObject?(key: string, options?: { range?: string }): Promise<R2ObjectResponse | null>;
   readSyncVersion(frameId?: string): Promise<SyncVersionPayload | null>;
   publishSyncVersion(payload: SyncVersionPayload, frameId?: string): Promise<void>;
   deleteKeys(keys: string[]): Promise<void>;
@@ -207,6 +253,39 @@ export function createR2Service(
         Key: key,
       });
       return getSignedUrl(client, cmd, { expiresIn: expiresInSec });
+    },
+
+    async getObject(key, options) {
+      try {
+        const res = await client.send(
+          new GetObjectCommand({
+            Bucket: env.R2_BUCKET_NAME,
+            Key: key,
+            ...(options?.range ? { Range: options.range } : {}),
+          })
+        );
+        if (!res.Body) return null;
+        const body = res.Body.transformToWebStream() as ReadableStream<Uint8Array>;
+        const status: 200 | 206 = res.ContentRange ? 206 : 200;
+        return {
+          body,
+          contentType: res.ContentType || "application/octet-stream",
+          ...(typeof res.ContentLength === "number" ? { contentLength: res.ContentLength } : {}),
+          ...(res.ContentRange ? { contentRange: res.ContentRange } : {}),
+          ...(res.ETag ? { etag: res.ETag } : {}),
+          status,
+        };
+      } catch (err) {
+        const statusCode = (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+        const name = (err as { name?: string })?.name;
+        if (name === "NoSuchKey" || statusCode === 404) {
+          return null;
+        }
+        if (name === "InvalidRange" || statusCode === 416) {
+          throw new R2RangeNotSatisfiableError();
+        }
+        throw err;
+      }
     },
 
     async readSyncVersion(frameId) {

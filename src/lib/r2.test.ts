@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encryptJsonSecret } from "./crypto";
 import {
+  clampMediaRange,
   createR2Service,
   IMMUTABLE_CACHE_CONTROL,
   MAX_PHOTO_BYTES,
@@ -101,5 +102,16 @@ describe("r2 upload validation & presigned URLs", () => {
     );
     expect(resolved.hasCustomR2).toBe(true);
     expect(resolved.bucketLabel).toBe("custom-bucket");
+  });
+
+  it("clamps HTTP Range headers cleanly to stay under Vercel payload limits", () => {
+    expect(clampMediaRange(null)).toBeUndefined();
+    expect(clampMediaRange("bytes=0-", 1000)).toBe("bytes=0-999");
+    expect(clampMediaRange("bytes=0-1", 1000)).toBe("bytes=0-1");
+    expect(clampMediaRange("bytes=500-5000", 1000)).toBe("bytes=500-1499");
+    expect(clampMediaRange("bytes=-250", 1000)).toBe("bytes=-250");
+    expect(clampMediaRange("bytes=-5000", 1000)).toBe("bytes=-1000");
+    expect(clampMediaRange("bytes=100-50", 1000)).toBeUndefined();
+    expect(clampMediaRange("bytes=0-10, 20-30", 1000)).toBeUndefined();
   });
 });

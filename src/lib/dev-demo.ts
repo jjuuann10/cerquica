@@ -1,6 +1,12 @@
 import { createInMemoryRepository, type CerquicaRepository } from "@/db/repository";
 import { DEFAULT_FRAME_ID } from "@/db/schema";
-import { IMMUTABLE_CACHE_CONTROL, type R2Service, syncKeyForFrame, validateUploadRequest } from "./r2";
+import {
+  IMMUTABLE_CACHE_CONTROL,
+  R2RangeNotSatisfiableError,
+  type R2Service,
+  syncKeyForFrame,
+  validateUploadRequest,
+} from "./r2";
 
 interface StoredObject {
   body: Buffer;
@@ -84,6 +90,45 @@ export function getDevDemoStore(): DevDemoStore {
     },
     async createPresignedReadUrl(key) {
       return `/api/dev-r2/${key}`;
+    },
+    async getObject(key, options) {
+      const stored = objects.get(key);
+      if (!stored) return null;
+      const total = stored.body.byteLength;
+      if (options?.range) {
+        const m = /^bytes=(\d+)-(\d*)$/i.exec(options.range.trim());
+        if (m) {
+          const start = Number(m[1]);
+          const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+          if (start >= total || start > end) {
+            throw new R2RangeNotSatisfiableError();
+          }
+          const slice = stored.body.subarray(start, end + 1);
+          return {
+            body: new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(slice));
+                controller.close();
+              },
+            }),
+            contentType: stored.contentType,
+            contentLength: slice.byteLength,
+            contentRange: `bytes ${start}-${end}/${total}`,
+            status: 206,
+          };
+        }
+      }
+      return {
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(stored.body));
+            controller.close();
+          },
+        }),
+        contentType: stored.contentType,
+        contentLength: total,
+        status: 200,
+      };
     },
     async readSyncVersion(frameId) {
       const obj =
