@@ -1,20 +1,18 @@
 export const CLIENT_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const CLIENT_MAX_PHOTO_BYTES = 25 * 1024 * 1024;
-export const VIDEO_TARGET_LONG_EDGE = 1280;
-export const VIDEO_TARGET_SHORT_EDGE = 720;
-export const VIDEO_SKIP_TRANSCODE_MAX_BYTES = 3_800_000;
-const VIDEO_TARGET_BUDGET_BYTES = 3_400_000;
-const VIDEO_MIN_BITRATE_BPS = 650_000;
-const VIDEO_MAX_BITRATE_BPS = 2_200_000;
-const VIDEO_ESTIMATED_AUDIO_BPS = 128_000;
+export const VIDEO_TARGET_LONG_EDGE = 1920;
+export const VIDEO_TARGET_SHORT_EDGE = 1080;
+export const VIDEO_SKIP_TRANSCODE_MAX_BYTES = 15 * 1024 * 1024;
+const VIDEO_TARGET_BITRATE_1080P_BPS = 4_000_000;
 
 const ALLOWED_VIDEO_MIMES = new Set(["video/mp4", "video/webm", "video/quicktime"]);
 
 export function computeTargetVideoBitrate(durationSec: number | null | undefined): number {
   const safeDuration =
     typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 15;
-  const rawBps = Math.floor((VIDEO_TARGET_BUDGET_BYTES * 8) / safeDuration) - VIDEO_ESTIMATED_AUDIO_BPS;
-  return Math.max(VIDEO_MIN_BITRATE_BPS, Math.min(VIDEO_MAX_BITRATE_BPS, rawBps));
+  // Crisp 1080p (~4 Mbps) while keeping long clips within the 36 MB chunked proxy cap
+  const maxForChunkedCap = Math.floor((34_000_000 * 8) / safeDuration) - 128_000;
+  return Math.max(1_800_000, Math.min(VIDEO_TARGET_BITRATE_1080P_BPS, maxForChunkedCap));
 }
 
 function toEvenDim(n: number): number {
@@ -413,4 +411,46 @@ export function uploadBlobWithProgress(
     };
     xhr.send(blob);
   });
+}
+
+export interface ChunkedUploadPlan {
+  chunkUrl: string;
+  completeUrl: string;
+  chunkSizeBytes: number;
+  chunkCount: number;
+}
+
+export async function uploadBlobChunkedWithProgress(
+  plan: ChunkedUploadPlan,
+  blob: Blob,
+  onProgress: (pct: number) => void
+): Promise<void> {
+  const totalBytes = blob.size;
+  let uploadedBytes = 0;
+
+  for (let i = 0; i < plan.chunkCount; i++) {
+    const start = i * plan.chunkSizeBytes;
+    const end = Math.min(totalBytes, start + plan.chunkSizeBytes);
+    const chunk = blob.slice(start, end);
+    const chunkLen = chunk.size;
+    const sep = plan.chunkUrl.includes("?") ? "&" : "?";
+
+    await uploadBlobWithProgress(
+      `${plan.chunkUrl}${sep}index=${i}`,
+      chunk,
+      "application/octet-stream",
+      (chunkPct) => {
+        const approxLoaded = uploadedBytes + (chunkPct / 100) * chunkLen;
+        onProgress(Math.min(95, Math.round((approxLoaded / Math.max(1, totalBytes)) * 95)));
+      }
+    );
+    uploadedBytes += chunkLen;
+  }
+
+  const completeRes = await fetch(plan.completeUrl, { method: "POST" });
+  if (!completeRes.ok) {
+    const errData = (await completeRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error ?? `Error ensamblando el archivo (HTTP ${completeRes.status})`);
+  }
+  onProgress(100);
 }

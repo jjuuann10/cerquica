@@ -7,8 +7,10 @@ import { dateInputToIso, getMadridDateInput } from "@/lib/date-utils";
 import { extractPhotoExif } from "@/lib/exif";
 import type { SavedLocation } from "@/lib/globe-logic";
 import {
+  type ChunkedUploadPlan,
   preparePhotoForUpload,
   prepareVideoForUpload,
+  uploadBlobChunkedWithProgress,
   uploadBlobWithProgress,
   validateClientMediaFile,
 } from "@/lib/media-client";
@@ -337,6 +339,7 @@ export function FormularioMedia({
             uploadUrl: string;
             key: string;
             cacheControl?: string;
+            chunkedUpload?: ChunkedUploadPlan;
             thumbUploadUrl?: string;
             thumbKey?: string;
           };
@@ -346,15 +349,21 @@ export function FormularioMedia({
           const basePct = uploadStart + Math.round((gIdx / groupEntries.length) * uploadTotalSpan);
           const spanPct = Math.round(uploadTotalSpan / groupEntries.length);
 
-          await uploadBlobWithProgress(
-            signed.uploadUrl,
-            mediaBlob,
-            mimeType,
-            (pct) => {
+          if (signed.chunkedUpload) {
+            await uploadBlobChunkedWithProgress(signed.chunkedUpload, mediaBlob, (pct) => {
               updateItem(item.localId, { progress: basePct + Math.round((pct / 100) * spanPct) });
-            },
-            signed.cacheControl
-          );
+            });
+          } else {
+            await uploadBlobWithProgress(
+              signed.uploadUrl,
+              mediaBlob,
+              mimeType,
+              (pct) => {
+                updateItem(item.localId, { progress: basePct + Math.round((pct / 100) * spanPct) });
+              },
+              signed.cacheControl
+            );
+          }
 
           if (thumbBlob && signed.thumbUploadUrl) {
             await uploadBlobWithProgress(signed.thumbUploadUrl, thumbBlob, "image/jpeg", () => {}, signed.cacheControl);

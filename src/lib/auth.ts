@@ -199,6 +199,96 @@ export async function verifyUploadProxyToken(
   }
 }
 
+export interface ChunkedUploadTokenPayload {
+  uploadId: string;
+  key: string;
+  frameId?: string;
+  contentType: string;
+  totalBytes: number;
+  chunkSizeBytes: number;
+  chunkCount: number;
+  exp: number;
+}
+
+export async function signChunkedUploadToken(
+  payload: Omit<ChunkedUploadTokenPayload, "exp">,
+  secret: string,
+  ttlSeconds: number = 900,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<string> {
+  const full: ChunkedUploadTokenPayload = {
+    uploadId: payload.uploadId,
+    key: payload.key,
+    ...(payload.frameId ? { frameId: payload.frameId } : {}),
+    contentType: payload.contentType,
+    totalBytes: payload.totalBytes,
+    chunkSizeBytes: payload.chunkSizeBytes,
+    chunkCount: payload.chunkCount,
+    exp: nowSec + ttlSeconds,
+  };
+  const encodedPayload = toBase64Url(encoder.encode(JSON.stringify(full)));
+  const key = await importHmacKey(secret);
+  const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(encodedPayload));
+  return `${encodedPayload}.${toBase64Url(new Uint8Array(sigBuf))}`;
+}
+
+export async function verifyChunkedUploadToken(
+  token: string | null | undefined,
+  secret: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<ChunkedUploadTokenPayload | null> {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encodedPayload, encodedSig] = parts;
+  const sigBytes = fromBase64Url(encodedSig);
+  if (!sigBytes) return null;
+
+  const key = await importHmacKey(secret);
+  const expectedSigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(encodedPayload));
+  if (!bytesEqualConstantTime(sigBytes, new Uint8Array(expectedSigBuf))) return null;
+
+  const payloadBytes = fromBase64Url(encodedPayload);
+  if (!payloadBytes) return null;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(payloadBytes)) as Partial<ChunkedUploadTokenPayload>;
+    if (
+      typeof parsed.uploadId !== "string" ||
+      !UUID_REGEX.test(parsed.uploadId) ||
+      typeof parsed.key !== "string" ||
+      typeof parsed.contentType !== "string" ||
+      typeof parsed.totalBytes !== "number" ||
+      !Number.isSafeInteger(parsed.totalBytes) ||
+      parsed.totalBytes <= 0 ||
+      typeof parsed.chunkSizeBytes !== "number" ||
+      !Number.isSafeInteger(parsed.chunkSizeBytes) ||
+      parsed.chunkSizeBytes <= 0 ||
+      typeof parsed.chunkCount !== "number" ||
+      !Number.isSafeInteger(parsed.chunkCount) ||
+      parsed.chunkCount <= 0 ||
+      parsed.chunkCount > 32 ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp <= nowSec
+    ) {
+      return null;
+    }
+    const frameId =
+      typeof parsed.frameId === "string" && UUID_REGEX.test(parsed.frameId) ? parsed.frameId : undefined;
+    return {
+      uploadId: parsed.uploadId,
+      key: parsed.key,
+      ...(frameId ? { frameId } : {}),
+      contentType: parsed.contentType,
+      totalBytes: parsed.totalBytes,
+      chunkSizeBytes: parsed.chunkSizeBytes,
+      chunkCount: parsed.chunkCount,
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function parseCookies(cookieHeader: string | null): Record<string, string> {
   if (!cookieHeader) return {};
   const map: Record<string, string> = {};

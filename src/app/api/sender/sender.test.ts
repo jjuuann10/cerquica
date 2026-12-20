@@ -10,6 +10,8 @@ import { GET as getMemories, POST as postMemory } from "./memories/route";
 import { DELETE as deleteMemory, PATCH as patchMemory } from "./memories/[id]/route";
 import { PATCH as patchSettings } from "./settings/route";
 import { GET as getStorage } from "./storage/route";
+import { PUT as putUploadChunk } from "./upload-chunk/route";
+import { POST as postUploadComplete } from "./upload-complete/route";
 import { PUT as putUploadProxy } from "./upload-proxy/route";
 import { POST as postUploadUrl } from "./upload-url/route";
 
@@ -21,6 +23,7 @@ let repo: CerquicaRepository;
 let publishSyncVersion: ReturnType<typeof vi.fn>;
 let deleteKeys: ReturnType<typeof vi.fn>;
 let putObject: ReturnType<typeof vi.fn>;
+let objectStore: Map<string, Uint8Array>;
 
 beforeEach(async () => {
   process.env.SESSION_SECRET = SECRET;
@@ -31,8 +34,13 @@ beforeEach(async () => {
 
   repo = createInMemoryRepository();
   publishSyncVersion = vi.fn(async () => {});
-  deleteKeys = vi.fn(async () => {});
-  putObject = vi.fn(async () => {});
+  objectStore = new Map();
+  deleteKeys = vi.fn(async (keys: string[]) => {
+    for (const k of keys) objectStore.delete(k);
+  });
+  putObject = vi.fn(async (key: string, bytes: Uint8Array) => {
+    objectStore.set(key, new Uint8Array(bytes));
+  });
   const r2: R2Service = {
     createPresignedUpload: vi.fn(async (input) => ({
       uploadUrl: "https://r2.example/put-media",
@@ -42,6 +50,7 @@ beforeEach(async () => {
       thumbKey: input.includeThumb ? "thumbs/fake.jpg" : undefined,
     })),
     createPresignedReadUrl: vi.fn(async (key: string) => `https://r2.example/${key}`),
+    getObjectBuffer: vi.fn(async (key: string) => objectStore.get(key) ?? null),
     putObject,
     readSyncVersion: vi.fn(async () => null),
     publishSyncVersion,
@@ -100,17 +109,59 @@ describe("sender API routes", () => {
     );
     expect(badProxyRes.status).toBe(400);
 
-    // Videos > 4 MB keep direct R2 presigned URL
-    const bigVideoRes = await postUploadUrl(
+    // 1080p videos between 4 MB and 36 MB use chunked server-assembled Vercel proxy (immune to ISP R2 blocks)
+    const medVideoRes = await postUploadUrl(
       new Request("http://localhost/api/sender/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
-        body: JSON.stringify({ kind: "video", mimeType: "video/mp4", sizeBytes: 10 * 1024 * 1024, includeThumb: false }),
+        body: JSON.stringify({ kind: "video", mimeType: "video/mp4", sizeBytes: 5 * 1024 * 1024, includeThumb: false }),
       })
     );
-    expect(bigVideoRes.status).toBe(200);
-    const bigData = (await bigVideoRes.json()) as { uploadUrl: string };
-    expect(bigData.uploadUrl).toBe("https://r2.example/put-media");
+    expect(medVideoRes.status).toBe(200);
+    const medData = (await medVideoRes.json()) as {
+      key: string;
+      chunkedUpload?: { chunkUrl: string; completeUrl: string; chunkCount: number; chunkSizeBytes: number };
+    };
+    expect(medData.chunkedUpload?.chunkCount).toBe(2);
+
+    const c0 = await putUploadChunk(
+      new Request(`http://localhost${medData.chunkedUpload!.chunkUrl}&index=0`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", cookie: senderCookieHeader },
+        body: new Uint8Array([10, 20, 30]),
+      })
+    );
+    expect(c0.status).toBe(200);
+    const c1 = await putUploadChunk(
+      new Request(`http://localhost${medData.chunkedUpload!.chunkUrl}&index=1`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", cookie: senderCookieHeader },
+        body: new Uint8Array([40, 50]),
+      })
+    );
+    expect(c1.status).toBe(200);
+
+    const comp = await postUploadComplete(
+      new Request(`http://localhost${medData.chunkedUpload!.completeUrl}`, {
+        method: "POST",
+        headers: { cookie: senderCookieHeader },
+      })
+    );
+    expect(comp.status).toBe(200);
+    expect(Array.from(objectStore.get(medData.key) ?? [])).toEqual([10, 20, 30, 40, 50]);
+
+    // Huge videos > 36 MB keep direct R2 presigned URL
+    const hugeVideoRes = await postUploadUrl(
+      new Request("http://localhost/api/sender/upload-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({ kind: "video", mimeType: "video/mp4", sizeBytes: 50 * 1024 * 1024, includeThumb: false }),
+      })
+    );
+    expect(hugeVideoRes.status).toBe(200);
+    const hugeData = (await hugeVideoRes.json()) as { uploadUrl: string; chunkedUpload?: unknown };
+    expect(hugeData.uploadUrl).toBe("https://r2.example/put-media");
+    expect(hugeData.chunkedUpload).toBeUndefined();
 
     const bad = await postUploadUrl(
       new Request("http://localhost/api/sender/upload-url", {

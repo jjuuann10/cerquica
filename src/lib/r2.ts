@@ -17,6 +17,8 @@ export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const MAX_THUMB_BYTES = 2 * 1024 * 1024;
 export const MAX_PROXY_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const PROXY_CHUNK_BYTES = 3 * 1024 * 1024;
+export const MAX_CHUNKED_PROXY_UPLOAD_BYTES = 36 * 1024 * 1024;
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 export const R2_ACCOUNT_ID_REGEX = /^[a-f0-9]{32}$/i;
@@ -156,6 +158,7 @@ export interface R2Service {
   }>;
   createPresignedReadUrl(key: string, expiresInSec?: number): Promise<string>;
   getObject?(key: string, options?: { range?: string }): Promise<R2ObjectResponse | null>;
+  getObjectBuffer?(key: string): Promise<Uint8Array | null>;
   putObject?(key: string, body: Uint8Array, contentType: string, cacheControl?: string): Promise<void>;
   readSyncVersion(frameId?: string): Promise<SyncVersionPayload | null>;
   publishSyncVersion(payload: SyncVersionPayload, frameId?: string): Promise<void>;
@@ -285,6 +288,26 @@ export function createR2Service(
         }
         if (name === "InvalidRange" || statusCode === 416) {
           throw new R2RangeNotSatisfiableError();
+        }
+        throw err;
+      }
+    },
+
+    async getObjectBuffer(key) {
+      try {
+        const res = await client.send(
+          new GetObjectCommand({
+            Bucket: env.R2_BUCKET_NAME,
+            Key: key,
+          })
+        );
+        if (!res.Body) return null;
+        return await res.Body.transformToByteArray();
+      } catch (err) {
+        const statusCode = (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+        const name = (err as { name?: string })?.name;
+        if (name === "NoSuchKey" || statusCode === 404) {
+          return null;
         }
         throw err;
       }

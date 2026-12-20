@@ -130,6 +130,10 @@ export function getDevDemoStore(): DevDemoStore {
         status: 200,
       };
     },
+    async getObjectBuffer(key) {
+      const stored = objects.get(key);
+      return stored ? new Uint8Array(stored.body) : null;
+    },
     async putObject(key, body, contentType, cacheControl = IMMUTABLE_CACHE_CONTROL) {
       objects.set(key, {
         body: Buffer.from(body),
