@@ -43,6 +43,7 @@ interface BatchMediaItem {
   exifDateDetected: boolean;
   exifLocationDetected: boolean;
   status: "pending" | "uploading" | "done" | "error";
+  phase?: "optimizing" | "uploading";
   progress: number;
   error?: string;
 }
@@ -274,16 +275,25 @@ export function FormularioMedia({
           width = prepared.width;
           height = prepared.height;
         } else {
-          const prepared = await prepareVideoForUpload(item.file);
+          updateItem(item.localId, { phase: "optimizing", progress: 5 });
+          const prepared = await prepareVideoForUpload(item.file, {
+            onTranscodeProgress: (pct) => {
+              updateItem(item.localId, {
+                phase: "optimizing",
+                progress: 5 + Math.round((pct / 100) * 35),
+              });
+            },
+          });
           mediaBlob = prepared.file;
           thumbBlob = prepared.thumbBlob;
-          mimeType = item.file.type;
+          mimeType = prepared.mimeType;
           width = prepared.width;
           height = prepared.height;
           durationSec = prepared.durationSec;
+          updateItem(item.localId, { phase: "uploading", progress: 42 });
         }
 
-        updateItem(item.localId, { progress: 15 });
+        updateItem(item.localId, { phase: "uploading", progress: item.kind === "video" ? 42 : 15 });
 
         // Group target frames by R2 storageGroup so frames sharing a bucket deduplicate 1 upload,
         // while frames with distinct BYO-R2 buckets each receive their own upload.
@@ -330,8 +340,10 @@ export function FormularioMedia({
             thumbKey?: string;
           };
 
-          const basePct = 15 + Math.round((gIdx / groupEntries.length) * 70);
-          const spanPct = Math.round(70 / groupEntries.length);
+          const uploadStart = item.kind === "video" ? 42 : 15;
+          const uploadTotalSpan = 90 - uploadStart;
+          const basePct = uploadStart + Math.round((gIdx / groupEntries.length) * uploadTotalSpan);
+          const spanPct = Math.round(uploadTotalSpan / groupEntries.length);
 
           await uploadBlobWithProgress(
             signed.uploadUrl,
@@ -485,14 +497,7 @@ export function FormularioMedia({
         <>
           <div className="relative overflow-hidden rounded-3xl border border-paper/15 bg-[#1F1A19] p-3">
             {singleItem.kind === "video" ? (
-              <>
-                <video src={singleItem.previewUrl} controls playsInline className="max-h-72 w-full rounded-2xl object-contain" />
-                {(singleItem.file.type === "video/quicktime" || singleItem.file.name.toLowerCase().endsWith(".mov")) && (
-                  <p className="mt-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200/90">
-                    Aviso: este vídeo es <code>.mov</code> (iPhone). Si está en 4K o HEVC, algunos marcos Android no pueden reproducirlo — en iPhone funciona mejor en 1080p / «Más compatible» (MP4).
-                  </p>
-                )}
-              </>
+              <video src={singleItem.previewUrl} controls playsInline className="max-h-72 w-full rounded-2xl object-contain" />
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={singleItem.previewUrl} alt="Vista previa" className="max-h-72 w-full rounded-2xl object-contain" />
@@ -750,7 +755,9 @@ export function FormularioMedia({
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-paper/10">
                       <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${item.progress}%` }} />
                     </div>
-                    <p className="text-right text-[11px] text-paper/65">Subiendo… {item.progress}%</p>
+                    <p className="text-right text-[11px] text-paper/65">
+                      {item.phase === "optimizing" ? `Optimizando vídeo… ${item.progress}%` : `Subiendo… ${item.progress}%`}
+                    </p>
                   </div>
                 )}
                 {item.status === "done" && (
@@ -775,7 +782,9 @@ export function FormularioMedia({
               style={{ width: `${totalProgress}%` }}
             />
           </div>
-          <p className="text-right text-xs text-paper/65">Subiendo… {totalProgress}%</p>
+          <p className="text-right text-xs text-paper/65">
+            {singleItem.phase === "optimizing" ? `Optimizando vídeo… ${totalProgress}%` : `Subiendo… ${totalProgress}%`}
+          </p>
         </div>
       )}
 

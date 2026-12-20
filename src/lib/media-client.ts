@@ -1,7 +1,151 @@
 export const CLIENT_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const CLIENT_MAX_PHOTO_BYTES = 25 * 1024 * 1024;
+export const VIDEO_TARGET_LONG_EDGE = 1920;
+export const VIDEO_TARGET_SHORT_EDGE = 1080;
+export const VIDEO_SKIP_TRANSCODE_MAX_BYTES = 12 * 1024 * 1024;
 
 const ALLOWED_VIDEO_MIMES = new Set(["video/mp4", "video/webm", "video/quicktime"]);
+
+function toEvenDim(n: number): number {
+  const rounded = Math.max(2, Math.floor(n / 2) * 2);
+  return rounded;
+}
+
+export function computeEvenVideoDimensions(
+  width: number,
+  height: number,
+  maxLongEdge: number = VIDEO_TARGET_LONG_EDGE,
+  maxShortEdge: number = VIDEO_TARGET_SHORT_EDGE
+): { width: number; height: number } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return { width: maxShortEdge, height: maxLongEdge };
+  }
+  const isLandscape = width >= height;
+  const targetMaxW = isLandscape ? maxLongEdge : maxShortEdge;
+  const targetMaxH = isLandscape ? maxShortEdge : maxLongEdge;
+  const scale = Math.min(1, targetMaxW / width, targetMaxH / height);
+  return {
+    width: toEvenDim(width * scale),
+    height: toEvenDim(height * scale),
+  };
+}
+
+export function shouldTranscodeVideo(info: {
+  mimeType: string;
+  codec: string | null;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}): boolean {
+  const isMp4 = info.mimeType.toLowerCase() === "video/mp4";
+  const isAvc = info.codec === "avc";
+  const longEdge = Math.max(info.width, info.height);
+  const shortEdge = Math.min(info.width, info.height);
+  const within1080p = longEdge <= VIDEO_TARGET_LONG_EDGE && shortEdge <= VIDEO_TARGET_SHORT_EDGE;
+  const isCompact = info.sizeBytes <= VIDEO_SKIP_TRANSCODE_MAX_BYTES;
+  return !(isMp4 && isAvc && within1080p && isCompact);
+}
+
+function renameToMp4(name: string): string {
+  const stripped = name.replace(/\.[^.]+$/, "");
+  return `${stripped || "video"}.mp4`;
+}
+
+export async function transcodeVideoForUniversalPlayback(
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<{ file: File; mimeType: string; width: number | null; height: number | null; transcoded: boolean }> {
+  if (typeof window === "undefined" || typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
+    return { file, mimeType: file.type || "video/mp4", width: null, height: null, transcoded: false };
+  }
+
+  let input: import("mediabunny").Input | null = null;
+  try {
+    const mb = await import("mediabunny");
+    input = new mb.Input({
+      source: new mb.BlobSource(file),
+      formats: mb.ALL_FORMATS,
+    });
+
+    const videoTrack = await input.getPrimaryVideoTrack();
+    if (!videoTrack) {
+      return { file, mimeType: file.type || "video/mp4", width: null, height: null, transcoded: false };
+    }
+
+    const [srcW, srcH, codec] = await Promise.all([
+      videoTrack.getDisplayWidth(),
+      videoTrack.getDisplayHeight(),
+      videoTrack.getCodec(),
+    ]);
+
+    if (!shouldTranscodeVideo({ mimeType: file.type, codec, width: srcW, height: srcH, sizeBytes: file.size })) {
+      return { file, mimeType: "video/mp4", width: srcW || null, height: srcH || null, transcoded: false };
+    }
+
+    const targetDims = computeEvenVideoDimensions(srcW, srcH);
+    const target = new mb.BufferTarget();
+    const output = new mb.Output({
+      format: new mb.Mp4OutputFormat({ fastStart: "in-memory" }),
+      target,
+    });
+
+    const conversion = await mb.Conversion.init({
+      input,
+      output,
+      tracks: "primary",
+      showWarnings: false,
+      video: {
+        codec: "avc",
+        width: targetDims.width,
+        height: targetDims.height,
+        fit: "contain",
+        frameRate: 30,
+        quality: mb.QUALITY_MEDIUM,
+        allowTransformationMetadata: false,
+        forceTranscode: true,
+      },
+      audio: async (audioTrack) => {
+        const audioCodec = await audioTrack.getCodec();
+        if (audioCodec === "aac") {
+          // Copy existing iPhone/MP4 AAC audio directly without needing AudioEncoder (works on Safari 16.4+)
+          return {};
+        }
+        return { codec: "aac", quality: mb.QUALITY_MEDIUM };
+      },
+    });
+
+    if (!conversion.isValid) {
+      return { file, mimeType: file.type || "video/mp4", width: srcW || null, height: srcH || null, transcoded: false };
+    }
+
+    conversion.onProgress = (progress) => {
+      if (onProgress && Number.isFinite(progress)) {
+        onProgress(Math.max(0, Math.min(100, Math.round(progress * 100))));
+      }
+    };
+
+    await conversion.execute();
+    const buffer = target.buffer;
+    if (!buffer || buffer.byteLength === 0) {
+      return { file, mimeType: file.type || "video/mp4", width: srcW || null, height: srcH || null, transcoded: false };
+    }
+
+    const mp4File = new File([buffer], renameToMp4(file.name), { type: "video/mp4" });
+    onProgress?.(100);
+    return {
+      file: mp4File,
+      mimeType: "video/mp4",
+      width: targetDims.width,
+      height: targetDims.height,
+      transcoded: true,
+    };
+  } catch (err) {
+    console.warn("[cerquica] Video transcoding fell back to original file:", err);
+    return { file, mimeType: file.type || "video/mp4", width: null, height: null, transcoded: false };
+  } finally {
+    input?.dispose();
+  }
+}
 
 export function computeScaledDimensions(
   width: number,
@@ -99,18 +243,26 @@ export async function preparePhotoForUpload(file: File): Promise<{
   };
 }
 
-export async function prepareVideoForUpload(file: File): Promise<{
+export async function prepareVideoForUpload(
+  file: File,
+  options?: { onTranscodeProgress?: (pct: number) => void }
+): Promise<{
   file: File;
+  mimeType: string;
   thumbBlob: Blob | null;
   durationSec: number | null;
   width: number | null;
   height: number | null;
+  transcoded: boolean;
 }> {
   const check = validateClientMediaFile(file);
   if (!check.ok) throw new Error(check.error);
 
+  const optimized = await transcodeVideoForUniversalPlayback(file, options?.onTranscodeProgress);
+  const workingFile = optimized.file;
+
   return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(workingFile);
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
@@ -123,15 +275,23 @@ export async function prepareVideoForUpload(file: File): Promise<{
       height: number | null
     ) => {
       URL.revokeObjectURL(url);
-      resolve({ file, thumbBlob, durationSec, width, height });
+      resolve({
+        file: workingFile,
+        mimeType: optimized.mimeType,
+        thumbBlob,
+        durationSec,
+        width: width ?? optimized.width,
+        height: height ?? optimized.height,
+        transcoded: optimized.transcoded,
+      });
     };
 
-    const timer = setTimeout(() => finish(null, null, null, null), 5000);
+    const timer = setTimeout(() => finish(null, null, optimized.width, optimized.height), 5000);
 
     video.onloadedmetadata = () => {
       const durationSec = Number.isFinite(video.duration) ? Math.round(video.duration) : null;
-      const width = video.videoWidth || null;
-      const height = video.videoHeight || null;
+      const width = video.videoWidth || optimized.width;
+      const height = video.videoHeight || optimized.height;
       video.currentTime = Math.min(0.5, (video.duration || 1) / 4);
 
       video.onseeked = async () => {
@@ -161,7 +321,7 @@ export async function prepareVideoForUpload(file: File): Promise<{
 
     video.onerror = () => {
       clearTimeout(timer);
-      finish(null, null, null, null);
+      finish(null, null, optimized.width, optimized.height);
     };
 
     video.src = url;

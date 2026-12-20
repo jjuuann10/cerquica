@@ -183,29 +183,21 @@ export function VisorCuadro({
         </>
       )}
 
-      {/* Compact caption on bottom-right corner over feathered dark shading (no solid box) */}
+      {/* Sleek low-profile bottom fade + compact editorial caption */}
       {(memory.caption || metaLine) && (
         <>
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[15]"
-            style={{
-              background:
-                "radial-gradient(ellipse 48% 36% at 100% 100%, rgba(12,9,8,0.78) 0%, rgba(12,9,8,0.38) 52%, rgba(12,9,8,0) 100%)",
-            }}
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[15] h-24 bg-gradient-to-t from-black/75 via-black/30 to-transparent sm:h-28 lg:h-36"
           />
-          <div className="pointer-events-none absolute bottom-3.5 right-4 z-20 max-w-[78%] text-right sm:bottom-4 sm:right-5 sm:max-w-[58%] lg:bottom-6 lg:right-7 lg:max-w-md">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-x-5 -inset-y-3 -z-10 rounded-3xl bg-canvas/70 blur-xl"
-            />
+          <div className="pointer-events-none absolute bottom-3 right-4 z-20 max-w-[78%] text-right sm:bottom-3.5 sm:right-5 sm:max-w-[60%] lg:bottom-5 lg:right-7 lg:max-w-md">
             {memory.caption && (
-              <p className="font-serif text-base leading-snug text-paper [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_12px_rgba(0,0,0,0.85)] sm:text-lg lg:text-2xl">
+              <p className="font-serif text-sm leading-snug text-paper [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] sm:text-base lg:text-xl">
                 {memory.caption}
               </p>
             )}
             {metaLine && (
-              <p className="mt-0.5 text-[11px] font-medium tracking-wide text-paper/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_1px_8px_rgba(0,0,0,0.85)] sm:text-xs lg:text-sm">
+              <p className="mt-0.5 text-[11px] font-medium tracking-wide text-paper/80 [text-shadow:0_1px_2px_rgba(0,0,0,0.8)] sm:text-xs">
                 {metaLine}
               </p>
             )}
