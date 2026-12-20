@@ -256,6 +256,7 @@ export function FormularioMedia({
 
     let successCount = 0;
     const failedIds = new Set<string>();
+    let lastErrorMessage: string | null = null;
 
     for (const item of pendingItems) {
       updateItem(item.localId, { status: "uploading", progress: 5, error: undefined });
@@ -400,11 +401,13 @@ export function FormularioMedia({
         updateItem(item.localId, { status: "done", progress: 100 });
         successCount += 1;
       } catch (err) {
+        const msg = err instanceof Error ? err.message : "Error enviando el recuerdo";
         failedIds.add(item.localId);
+        lastErrorMessage = msg;
         updateItem(item.localId, {
           status: "error",
           progress: 0,
-          error: err instanceof Error ? err.message : "Error enviando el recuerdo",
+          error: msg,
         });
       }
     }
@@ -429,7 +432,13 @@ export function FormularioMedia({
         }
         return prev.filter((it) => it.status !== "done");
       });
-      setError(`Se enviaron ${successCount} recuerdos, pero ${failedIds.size} fallaron. Puedes reintentarlos.`);
+      if (pendingItems.length === 1 && lastErrorMessage) {
+        setError(lastErrorMessage);
+      } else {
+        setError(
+          `Se enviaron ${successCount} recuerdos, pero ${failedIds.size} fallaron${lastErrorMessage ? ` (${lastErrorMessage})` : ""}. Puedes reintentarlos.`
+        );
+      }
     }
   };
 

@@ -1,10 +1,21 @@
 export const CLIENT_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const CLIENT_MAX_PHOTO_BYTES = 25 * 1024 * 1024;
-export const VIDEO_TARGET_LONG_EDGE = 1920;
-export const VIDEO_TARGET_SHORT_EDGE = 1080;
-export const VIDEO_SKIP_TRANSCODE_MAX_BYTES = 12 * 1024 * 1024;
+export const VIDEO_TARGET_LONG_EDGE = 1280;
+export const VIDEO_TARGET_SHORT_EDGE = 720;
+export const VIDEO_SKIP_TRANSCODE_MAX_BYTES = 3_800_000;
+const VIDEO_TARGET_BUDGET_BYTES = 3_400_000;
+const VIDEO_MIN_BITRATE_BPS = 650_000;
+const VIDEO_MAX_BITRATE_BPS = 2_200_000;
+const VIDEO_ESTIMATED_AUDIO_BPS = 128_000;
 
 const ALLOWED_VIDEO_MIMES = new Set(["video/mp4", "video/webm", "video/quicktime"]);
+
+export function computeTargetVideoBitrate(durationSec: number | null | undefined): number {
+  const safeDuration =
+    typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 15;
+  const rawBps = Math.floor((VIDEO_TARGET_BUDGET_BYTES * 8) / safeDuration) - VIDEO_ESTIMATED_AUDIO_BPS;
+  return Math.max(VIDEO_MIN_BITRATE_BPS, Math.min(VIDEO_MAX_BITRATE_BPS, rawBps));
+}
 
 function toEvenDim(n: number): number {
   const rounded = Math.max(2, Math.floor(n / 2) * 2);
@@ -72,10 +83,11 @@ export async function transcodeVideoForUniversalPlayback(
       return { file, mimeType: file.type || "video/mp4", width: null, height: null, transcoded: false };
     }
 
-    const [srcW, srcH, codec] = await Promise.all([
+    const [srcW, srcH, codec, durationSec] = await Promise.all([
       videoTrack.getDisplayWidth(),
       videoTrack.getDisplayHeight(),
       videoTrack.getCodec(),
+      input.getDurationFromMetadata().catch(() => null),
     ]);
 
     if (!shouldTranscodeVideo({ mimeType: file.type, codec, width: srcW, height: srcH, sizeBytes: file.size })) {
@@ -83,6 +95,7 @@ export async function transcodeVideoForUniversalPlayback(
     }
 
     const targetDims = computeEvenVideoDimensions(srcW, srcH);
+    const targetBitrate = computeTargetVideoBitrate(durationSec);
     const target = new mb.BufferTarget();
     const output = new mb.Output({
       format: new mb.Mp4OutputFormat({ fastStart: "in-memory" }),
@@ -100,7 +113,7 @@ export async function transcodeVideoForUniversalPlayback(
         height: targetDims.height,
         fit: "contain",
         frameRate: 30,
-        quality: mb.QUALITY_MEDIUM,
+        quality: new mb.Quality({ bitrate: targetBitrate, bitrateMode: "variable" }),
         allowTransformationMetadata: false,
         forceTranscode: true,
       },
@@ -110,7 +123,11 @@ export async function transcodeVideoForUniversalPlayback(
           // Copy existing iPhone/MP4 AAC audio directly without needing AudioEncoder (works on Safari 16.4+)
           return {};
         }
-        return { codec: "aac", quality: mb.QUALITY_MEDIUM };
+        const canEncodeAac = await mb.canEncodeAudio("aac").catch(() => false);
+        if (!canEncodeAac) {
+          return { discard: true };
+        }
+        return { codec: "aac", quality: new mb.Quality({ bitrate: 96_000, bitrateMode: "variable" }) };
       },
     });
 

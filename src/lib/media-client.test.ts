@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeEvenVideoDimensions,
   computeScaledDimensions,
+  computeTargetVideoBitrate,
   shouldTranscodeVideo,
   validateClientMediaFile,
 } from "./media-client";
@@ -13,23 +14,28 @@ describe("media-client helpers", () => {
     expect(computeScaledDimensions(800, 600, 1920)).toEqual({ width: 800, height: 600 });
   });
 
-  it("scales 4K portrait/landscape videos to even 1080p dimensions and decides when transcoding is needed", () => {
-    expect(computeEvenVideoDimensions(2160, 3840)).toEqual({ width: 1080, height: 1920 });
-    expect(computeEvenVideoDimensions(3840, 2160)).toEqual({ width: 1920, height: 1080 });
-    expect(computeEvenVideoDimensions(721, 1281)).toEqual({ width: 720, height: 1280 });
+  it("scales 4K portrait/landscape videos to even 720p dimensions, computes proxy-safe bitrates, and decides when transcoding is needed", () => {
+    expect(computeEvenVideoDimensions(2160, 3840)).toEqual({ width: 720, height: 1280 });
+    expect(computeEvenVideoDimensions(3840, 2160)).toEqual({ width: 1280, height: 720 });
+    expect(computeEvenVideoDimensions(721, 1281)).toEqual({ width: 720, height: 1278 });
 
-    // Already compatible compact 1080p H.264 MP4 -> skip transcoding
+    expect(computeTargetVideoBitrate(8)).toBe(2_200_000);
+    expect(computeTargetVideoBitrate(20)).toBeGreaterThanOrEqual(1_000_000);
+    expect(computeTargetVideoBitrate(20)).toBeLessThanOrEqual(1_500_000);
+    expect(computeTargetVideoBitrate(60)).toBe(650_000);
+
+    // Already compatible compact <=720p H.264 MP4 under 3.8 MB -> skip transcoding
     expect(
       shouldTranscodeVideo({
         mimeType: "video/mp4",
         codec: "avc",
-        width: 1080,
-        height: 1920,
-        sizeBytes: 4 * 1024 * 1024,
+        width: 720,
+        height: 1280,
+        sizeBytes: 2.5 * 1024 * 1024,
       })
     ).toBe(false);
 
-    // QuickTime .mov, 4K, HEVC, or oversized MP4 -> transcode to universal 1080p H.264 MP4
+    // QuickTime .mov, 4K, HEVC, or >3.8 MB MP4 -> transcode to universal <=3.5 MB 720p H.264 MP4
     expect(
       shouldTranscodeVideo({
         mimeType: "video/quicktime",
@@ -43,18 +49,18 @@ describe("media-client helpers", () => {
       shouldTranscodeVideo({
         mimeType: "video/mp4",
         codec: "hevc",
-        width: 1080,
-        height: 1920,
-        sizeBytes: 3 * 1024 * 1024,
+        width: 720,
+        height: 1280,
+        sizeBytes: 2 * 1024 * 1024,
       })
     ).toBe(true);
     expect(
       shouldTranscodeVideo({
         mimeType: "video/mp4",
         codec: "avc",
-        width: 1080,
-        height: 1920,
-        sizeBytes: 25 * 1024 * 1024,
+        width: 720,
+        height: 1280,
+        sizeBytes: 6 * 1024 * 1024,
       })
     ).toBe(true);
   });
