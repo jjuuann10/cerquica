@@ -271,24 +271,28 @@ export function ReproductorResumen({
               />
             )}
 
-            {/* Direct text caption on bottom-right corner over soft radial dark vignette */}
+            {/* Compact caption on bottom-right corner over feathered dark shading */}
             {(current.caption || current.location) && (
               <>
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-10"
+                  className="pointer-events-none absolute inset-0 z-[15]"
                   style={{
                     background:
-                      "radial-gradient(ellipse 62% 45% at 100% 100%, rgba(15,11,10,0.80) 0%, rgba(15,11,10,0.34) 55%, rgba(15,11,10,0) 100%)",
+                      "radial-gradient(ellipse 48% 36% at 100% 100%, rgba(12,9,8,0.78) 0%, rgba(12,9,8,0.38) 52%, rgba(12,9,8,0) 100%)",
                   }}
                 />
-                <div className="pointer-events-none absolute bottom-7 right-7 z-20 max-w-lg text-right">
+                <div className="pointer-events-none absolute bottom-3.5 right-4 z-20 max-w-[78%] text-right sm:bottom-5 sm:right-5 sm:max-w-[58%] lg:bottom-7 lg:right-7 lg:max-w-md">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-x-5 -inset-y-3 -z-10 rounded-3xl bg-canvas/70 blur-xl"
+                  />
                   {current.caption && (
-                    <p className="font-serif text-2xl leading-snug text-paper drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] md:text-3xl">
+                    <p className="font-serif text-base leading-snug text-paper [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_12px_rgba(0,0,0,0.85)] sm:text-lg lg:text-2xl">
                       {current.caption}
                     </p>
                   )}
-                  <p className="mt-1 text-sm font-medium tracking-wide text-paper/85 drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
+                  <p className="mt-0.5 text-[11px] font-medium tracking-wide text-paper/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_1px_8px_rgba(0,0,0,0.85)] sm:text-xs lg:text-sm">
                     {[current.location, formatSlideDate(current.createdAt)].filter(Boolean).join(" · ")}
                   </p>
                 </div>
