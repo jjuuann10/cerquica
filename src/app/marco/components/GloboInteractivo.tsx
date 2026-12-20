@@ -45,6 +45,14 @@ interface GloboInteractivoProps {
 }
 
 const EUROPE_CENTER: [number, number] = [-14, -48];
+export const MIN_GLOBE_ZOOM = 0.85;
+export const MAX_GLOBE_ZOOM = 12;
+const ZOOM_BUTTON_STEP = 1.45;
+
+export function clampGlobeZoom(value: number): number {
+  if (!Number.isFinite(value)) return 1.5;
+  return Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, value));
+}
 
 function drawLabelPill(
   ctx: CanvasRenderingContext2D,
@@ -94,11 +102,30 @@ export function GloboInteractivo({
   onClose,
 }: GloboInteractivoProps) {
   const pins = useMemo(() => clusterMemoriesForGlobe(memories, 15), [memories]);
-  const countriesGeo = useMemo(() => {
+  const fallbackCountriesGeo = useMemo(() => {
     const topo = countriesAtlas as unknown as Topology<{ countries: GeometryCollection }>;
     return feature(topo, topo.objects.countries);
   }, []);
+  const [detailedCountriesGeo, setDetailedCountriesGeo] = useState<ReturnType<typeof feature> | null>(null);
+  const countriesGeo = detailedCountriesGeo ?? fallbackCountriesGeo;
   const graticule = useMemo(() => geoGraticule10(), []);
+
+  // Lazily upgrade to 50m coastline detail when the globe opens so deep zoom (up to 12x) stays crisp
+  useEffect(() => {
+    let active = true;
+    import("world-atlas/countries-50m.json")
+      .then((mod) => {
+        if (!active) return;
+        const topo = (mod.default ?? mod) as unknown as Topology<{ countries: GeometryCollection }>;
+        setDetailedCountriesGeo(feature(topo, topo.objects.countries));
+      })
+      .catch(() => {
+        // Keep 110m fallback silently
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const initialRotation = useMemo<[number, number]>(() => {
     if (pins[0]) return [-pins[0].lon, -pins[0].lat];
@@ -109,14 +136,17 @@ export function GloboInteractivo({
   }, [pins, settings.erasmusLat, settings.erasmusLon]);
 
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
-  const [zoomFactor, setZoomFactor] = useState<number>(1.35);
+  const [zoomFactor, setZoomFactor] = useState<number>(1.5);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rotationRef = useRef<[number, number]>(initialRotation);
   const targetRotationRef = useRef<[number, number] | null>(null);
   const velocityRef = useRef<[number, number]>([0.08, 0]);
-  const zoomRef = useRef<number>(1.35);
+  const zoomRef = useRef<number>(1.5);
+  const targetZoomRef = useRef<number | null>(null);
+  const projectionRef = useRef<ReturnType<typeof geoOrthographic> | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const projectedPinsRef = useRef<ProjectedPin[]>([]);
   const dragRef = useRef<{
     active: boolean;
@@ -129,9 +159,14 @@ export function GloboInteractivo({
   const pinchDistRef = useRef<number | null>(null);
   const activePointersRef = useRef<Set<number>>(new Set());
 
-  useEffect(() => {
-    zoomRef.current = zoomFactor;
-  }, [zoomFactor]);
+  const animateZoomTo = useCallback((next: number | ((prev: number) => number)) => {
+    setZoomFactor((prev) => {
+      const base = targetZoomRef.current ?? zoomRef.current ?? prev;
+      const computed = clampGlobeZoom(typeof next === "function" ? next(base) : next);
+      targetZoomRef.current = computed;
+      return computed;
+    });
+  }, []);
 
   const selectedPin = useMemo(
     () => pins.find((p) => p.id === selectedPinId) ?? null,
@@ -144,18 +179,21 @@ export function GloboInteractivo({
     return memories.filter((m) => idSet.has(m.id));
   }, [memories, selectedPin]);
 
-  const focusPin = useCallback((pin: GlobePin) => {
-    setSelectedPinId(pin.id);
-    targetRotationRef.current = [-pin.lon, -pin.lat];
-    velocityRef.current = [0, 0];
-    setZoomFactor((z) => Math.max(z, 1.85));
-  }, []);
+  const focusPin = useCallback(
+    (pin: GlobePin) => {
+      setSelectedPinId(pin.id);
+      targetRotationRef.current = [-pin.lon, -pin.lat];
+      velocityRef.current = [0, 0];
+      animateZoomTo((z) => Math.max(z, 3.0));
+    },
+    [animateZoomTo]
+  );
 
   const focusEurope = useCallback(() => {
     targetRotationRef.current = EUROPE_CENTER;
     velocityRef.current = [0, 0];
-    setZoomFactor(1.75);
-  }, []);
+    animateZoomTo(2.2);
+  }, [animateZoomTo]);
 
   const drawFrame = useCallback(() => {
     const canvas = canvasRef.current;
@@ -176,7 +214,7 @@ export function GloboInteractivo({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
 
-    const baseRadius = Math.min(width, height) * 0.39;
+    const baseRadius = Math.min(width, height) * 0.44;
     const scale = baseRadius * zoomRef.current;
     const cx = width / 2;
     const cy = height / 2;
@@ -187,17 +225,20 @@ export function GloboInteractivo({
       .translate([cx, cy])
       .rotate([rotLon, rotLat, 0])
       .clipAngle(90);
+    projectionRef.current = projection;
 
     const path = geoPath(projection, ctx);
 
-    // Subtle atmosphere halo (deep twilight blue glow)
-    const halo = ctx.createRadialGradient(cx, cy, scale * 0.92, cx, cy, scale * 1.13);
-    halo.addColorStop(0, "rgba(104, 168, 224, 0.24)");
-    halo.addColorStop(1, "rgba(12, 22, 36, 0)");
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, scale * 1.13, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle atmosphere halo (skip when deeply zoomed in so mobile GPU doesn't fill giant offscreen circles)
+    if (scale < Math.max(width, height) * 1.45) {
+      const halo = ctx.createRadialGradient(cx, cy, scale * 0.92, cx, cy, scale * 1.13);
+      halo.addColorStop(0, "rgba(104, 168, 224, 0.24)");
+      halo.addColorStop(1, "rgba(12, 22, 36, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, scale * 1.13, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Ocean sphere (rich deep midnight navy)
     const oceanGrad = ctx.createRadialGradient(
@@ -332,6 +373,15 @@ export function GloboInteractivo({
   useEffect(() => {
     let rafId = 0;
     const tick = () => {
+      if (targetZoomRef.current !== null) {
+        const diff = targetZoomRef.current - zoomRef.current;
+        if (Math.abs(diff) < 0.015) {
+          zoomRef.current = targetZoomRef.current;
+          targetZoomRef.current = null;
+        } else {
+          zoomRef.current = zoomRef.current + diff * 0.18;
+        }
+      }
       if (targetRotationRef.current) {
         const [curLon, curLat] = rotationRef.current;
         const [tgtLon, tgtLat] = targetRotationRef.current;
@@ -347,7 +397,7 @@ export function GloboInteractivo({
         const [vx, vy] = velocityRef.current;
         if (Math.abs(vx) > 0.01 || Math.abs(vy) > 0.01) {
           const [lon, lat] = rotationRef.current;
-          rotationRef.current = [lon + vx, Math.max(-75, Math.min(75, lat + vy))];
+          rotationRef.current = [lon + vx, Math.max(-85, Math.min(85, lat + vy))];
           const decay = Math.abs(vx) <= 0.1 && Math.abs(vy) <= 0.02 ? 1 : 0.94;
           velocityRef.current = [vx * decay, vy * decay];
         }
@@ -385,9 +435,9 @@ export function GloboInteractivo({
     if (Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 6) {
       dragRef.current.moved = true;
     }
-    const sensitivity = 0.32 / zoomRef.current;
+    const sensitivity = 0.34 / zoomRef.current;
     const [lon, lat] = rotationRef.current;
-    rotationRef.current = [lon + dx * sensitivity, Math.max(-75, Math.min(75, lat - dy * sensitivity))];
+    rotationRef.current = [lon + dx * sensitivity, Math.max(-85, Math.min(85, lat - dy * sensitivity))];
     velocityRef.current = [dx * sensitivity * 0.4, -dy * sensitivity * 0.4];
     dragRef.current.lastX = e.clientX;
     dragRef.current.lastY = e.clientY;
@@ -402,28 +452,59 @@ export function GloboInteractivo({
       const rect = canvasRef.current.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
-      const hit = findNearestPin(x, y, projectedPinsRef.current, 36);
-      if (hit) focusPin(hit);
+      const hit = findNearestPin(x, y, projectedPinsRef.current, 40);
+      if (hit) {
+        lastTapRef.current = null;
+        focusPin(hit);
+        return;
+      }
+      // Double-tap on empty globe smoothly zooms in toward that point
+      const nowMs = Date.now();
+      const prev = lastTapRef.current;
+      if (prev && nowMs - prev.time < 320 && Math.hypot(prev.x - x, prev.y - y) < 42) {
+        lastTapRef.current = null;
+        const inverted = projectionRef.current?.invert?.([x, y]);
+        if (inverted && Number.isFinite(inverted[0]) && Number.isFinite(inverted[1])) {
+          targetRotationRef.current = [-inverted[0], -Math.max(-85, Math.min(85, inverted[1]))];
+          velocityRef.current = [0, 0];
+        }
+        animateZoomTo((z) => z * 1.7);
+      } else {
+        lastTapRef.current = { time: nowMs, x, y };
+      }
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length === 2) {
+      dragRef.current.active = false;
+      targetZoomRef.current = null;
+      lastTapRef.current = null;
+      pinchDistRef.current = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
     }
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 2) {
       dragRef.current.active = false;
+      targetZoomRef.current = null;
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
       if (pinchDistRef.current !== null && pinchDistRef.current > 0) {
         const delta = dist / pinchDistRef.current;
-        zoomRef.current = Math.max(0.85, Math.min(3.5, zoomRef.current * delta));
+        zoomRef.current = clampGlobeZoom(zoomRef.current * delta);
       }
       pinchDistRef.current = dist;
     }
   };
 
-  const handleTouchEnd = () => {
-    if (pinchDistRef.current !== null) {
+  const handleTouchEnd = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (pinchDistRef.current !== null && e.touches.length < 2) {
       pinchDistRef.current = null;
       setZoomFactor(zoomRef.current);
     }
@@ -441,26 +522,28 @@ export function GloboInteractivo({
       aria-label="Globo terráqueo interactivo"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-4 border-b border-paper/10 px-6 py-4">
-        <div className="flex items-center gap-3.5">
-          <CerquicaIsotipo className="h-10 w-10 shrink-0" showBackdrop={false} />
-          <div>
-            <div className="flex flex-wrap items-baseline gap-2">
+      <div className="flex items-center justify-between gap-3 border-b border-paper/10 px-3.5 py-2 sm:px-6 sm:py-4">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
+          <CerquicaIsotipo className="h-8 w-8 shrink-0 sm:h-10 sm:w-10" showBackdrop={false} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0">
               <CerquicaWordmark size="md" />
-              <span className="font-serif text-xl italic text-paper/75">
+              <span className="truncate font-serif text-base italic text-paper/75 sm:text-xl">
                 · Por dónde ha estado {settings.senderName}
               </span>
             </div>
-            <p className="text-xs text-paper/60">Mueve el globo con el dedo y toca un punto para ver sus recuerdos</p>
+            <p className="hidden text-xs text-paper/60 sm:block">
+              Mueve el globo con el dedo, pellizca o haz doble toque para acercar
+            </p>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Cerrar mapa"
-          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-paper/12 bg-paper/10 text-paper transition hover:bg-paper/20"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-paper/12 bg-paper/10 text-paper transition hover:bg-paper/20 sm:h-14 sm:w-14"
         >
-          <X className="h-6 w-6" />
+          <X className="h-5 w-5 sm:h-6 sm:w-6" />
         </button>
       </div>
 
@@ -473,38 +556,49 @@ export function GloboInteractivo({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
-            onWheel={(e) => setZoomFactor((z) => Math.max(0.85, Math.min(3.5, z - e.deltaY * 0.001)))}
+            onWheel={(e) => {
+              targetZoomRef.current = null;
+              const next = clampGlobeZoom(zoomRef.current * Math.exp(-e.deltaY * 0.0015));
+              zoomRef.current = next;
+              setZoomFactor(next);
+            }}
             className="h-full w-full touch-none cursor-grab active:cursor-grabbing"
           />
 
           {/* Zoom & Europe controls */}
-          <div className="absolute right-4 top-4 flex flex-col gap-2">
+          <div className="absolute right-3 top-3 flex flex-col items-center gap-1.5 sm:right-4 sm:top-4 sm:gap-2">
             <button
               type="button"
-              onClick={() => setZoomFactor((z) => Math.min(3.5, z + 0.35))}
+              onClick={() => animateZoomTo((z) => z * ZOOM_BUTTON_STEP)}
+              disabled={zoomFactor >= MAX_GLOBE_ZOOM - 0.01}
               aria-label="Acercar"
-              className="flex h-14 w-14 items-center justify-center rounded-full bg-paper/15 text-paper backdrop-blur hover:bg-paper/25"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/15 text-paper backdrop-blur transition hover:bg-paper/25 disabled:opacity-40 sm:h-14 sm:w-14"
             >
-              <Plus className="h-6 w-6" />
+              <Plus className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
             <button
               type="button"
-              onClick={() => setZoomFactor((z) => Math.max(0.85, z - 0.35))}
+              onClick={() => animateZoomTo((z) => z / ZOOM_BUTTON_STEP)}
+              disabled={zoomFactor <= MIN_GLOBE_ZOOM + 0.01}
               aria-label="Alejar"
-              className="flex h-14 w-14 items-center justify-center rounded-full bg-paper/15 text-paper backdrop-blur hover:bg-paper/25"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/15 text-paper backdrop-blur transition hover:bg-paper/25 disabled:opacity-40 sm:h-14 sm:w-14"
             >
-              <Minus className="h-6 w-6" />
+              <Minus className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
             <button
               type="button"
               onClick={focusEurope}
               aria-label="Centrar en Europa"
-              className="flex h-14 w-14 items-center justify-center rounded-full bg-paper/15 text-paper backdrop-blur hover:bg-paper/25"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/15 text-paper backdrop-blur transition hover:bg-paper/25 sm:h-14 sm:w-14"
             >
-              <Compass className="h-6 w-6" />
+              <Compass className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
+            <span className="rounded-full bg-canvas/75 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-paper/80 backdrop-blur">
+              {zoomFactor.toFixed(1)}×
+            </span>
           </div>
 
           {pins.length === 0 && (
@@ -518,11 +612,11 @@ export function GloboInteractivo({
 
         {/* Selected place drawer */}
         {selectedPin && (
-          <aside className="flex max-h-[48vh] w-full flex-col border-t border-paper/15 bg-[#1F1A19] md:max-h-none md:w-[380px] md:border-l md:border-t-0">
-            <div className="flex items-start justify-between border-b border-paper/10 px-5 py-4">
+          <aside className="flex max-h-[42vh] w-full flex-col border-t border-paper/15 bg-[#1F1A19] md:max-h-none md:w-[300px] md:border-l md:border-t-0 lg:w-[380px]">
+            <div className="flex items-start justify-between border-b border-paper/10 px-4 py-3 sm:px-5 sm:py-4">
               <div>
-                <h3 className="font-serif text-2xl text-paper">{selectedPin.name}</h3>
-                <p className="text-sm text-paper/70">
+                <h3 className="font-serif text-xl text-paper sm:text-2xl">{selectedPin.name}</h3>
+                <p className="text-xs text-paper/70 sm:text-sm">
                   {selectedPin.count} {selectedPin.count === 1 ? "recuerdo" : "recuerdos"}
                   {distanceFromHome !== null ? ` · a ${distanceFromHome.toLocaleString("es-ES")} km de casa` : ""}
                 </p>
@@ -531,12 +625,12 @@ export function GloboInteractivo({
                 type="button"
                 onClick={() => setSelectedPinId(null)}
                 aria-label="Cerrar destino"
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-paper/10 text-paper sm:h-12 sm:w-12"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-3 overflow-y-auto p-4">
+            <div className="grid grid-cols-2 gap-2.5 overflow-y-auto p-3 sm:gap-3 sm:p-4">
               {selectedMemories.map((m) => {
                 const thumbUrl = m.thumbKey
                   ? `${r2PublicUrl}/${m.thumbKey}`
@@ -581,7 +675,7 @@ export function GloboInteractivo({
 
       {/* Bottom destination quick-strip */}
       {pins.length > 0 && (
-        <div className="flex gap-2 overflow-x-auto border-t border-paper/10 px-5 py-3">
+        <div className="flex gap-2 overflow-x-auto border-t border-paper/10 px-3 py-2 sm:px-5 sm:py-3">
           {pins.map((pin) => {
             const active = pin.id === selectedPinId;
             return (
@@ -589,7 +683,7 @@ export function GloboInteractivo({
                 key={pin.id}
                 type="button"
                 onClick={() => focusPin(pin)}
-                className={`flex min-h-14 shrink-0 items-center gap-2 rounded-full px-5 text-base font-medium transition ${
+                className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition sm:min-h-14 sm:gap-2 sm:px-5 sm:text-base ${
                   active ? "bg-accent text-paper" : "bg-paper/10 text-paper hover:bg-paper/20"
                 }`}
               >

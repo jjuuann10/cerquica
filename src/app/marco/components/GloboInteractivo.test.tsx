@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
-import { findNearestPin, GloboInteractivo } from "./GloboInteractivo";
+import { clampGlobeZoom, findNearestPin, GloboInteractivo, MAX_GLOBE_ZOOM, MIN_GLOBE_ZOOM } from "./GloboInteractivo";
 
 const SETTINGS: FrameSettingsRecord = {
   frameId: "00000000-0000-4000-8000-000000000001",
@@ -116,5 +116,29 @@ describe("GloboInteractivo", () => {
 
     fireEvent.click(screen.getByText(/Plaza del Mercado/i));
     expect(onSelectMemory).toHaveBeenCalledWith("m1");
+  });
+
+  it("supports deep zoom up to MAX_GLOBE_ZOOM (12x) via zoom buttons and clampGlobeZoom", () => {
+    expect(MAX_GLOBE_ZOOM).toBeGreaterThanOrEqual(12);
+    expect(clampGlobeZoom(0.1)).toBe(MIN_GLOBE_ZOOM);
+    expect(clampGlobeZoom(99)).toBe(MAX_GLOBE_ZOOM);
+    expect(clampGlobeZoom(7.5)).toBe(7.5);
+
+    render(
+      <GloboInteractivo
+        memories={MEMORIES}
+        settings={SETTINGS}
+        r2PublicUrl="https://cdn.example.com"
+        onSelectMemory={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    const zoomIn = screen.getByRole("button", { name: /Acercar/i });
+    for (let i = 0; i < 8; i++) {
+      fireEvent.click(zoomIn);
+    }
+    expect(screen.getByText(`${MAX_GLOBE_ZOOM.toFixed(1)}×`)).toBeInTheDocument();
+    expect(zoomIn).toBeDisabled();
   });
 });
