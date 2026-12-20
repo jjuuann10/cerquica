@@ -127,11 +127,11 @@ describe("GloboInteractivo", () => {
     expect(onSelectMemory).toHaveBeenCalledWith("m1");
   });
 
-  it("supports deep zoom up to MAX_GLOBE_ZOOM (12x) via zoom buttons and clampGlobeZoom", () => {
-    expect(MAX_GLOBE_ZOOM).toBeGreaterThanOrEqual(12);
+  it("supports deep zoom up to MAX_GLOBE_ZOOM (40x) via zoom buttons and clampGlobeZoom", () => {
+    expect(MAX_GLOBE_ZOOM).toBeGreaterThanOrEqual(40);
     expect(clampGlobeZoom(0.1)).toBe(MIN_GLOBE_ZOOM);
     expect(clampGlobeZoom(99)).toBe(MAX_GLOBE_ZOOM);
-    expect(clampGlobeZoom(7.5)).toBe(7.5);
+    expect(clampGlobeZoom(25.5)).toBe(25.5);
 
     render(
       <GloboInteractivo
@@ -259,11 +259,11 @@ describe("GloboInteractivo", () => {
     });
     expect(screen.getByText("4.5×")).toBeInTheDocument();
 
-    // Spread further to hit MAX_GLOBE_ZOOM (12.0x)
+    // Spread further to hit MAX_GLOBE_ZOOM (40.0x)
     fireEvent.touchMove(canvas!, {
       touches: [
         { clientX: 0, clientY: 200 },
-        { clientX: 1000, clientY: 200 },
+        { clientX: 3000, clientY: 200 },
       ],
     });
     expect(screen.getByText(`${MAX_GLOBE_ZOOM.toFixed(1)}×`)).toBeInTheDocument();

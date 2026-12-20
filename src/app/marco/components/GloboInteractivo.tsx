@@ -49,10 +49,10 @@ type ArcMultiLineString = { type: "MultiLineString"; coordinates: [number, numbe
 
 const EUROPE_CENTER: [number, number] = [-14, -48];
 export const MIN_GLOBE_ZOOM = 0.85;
-export const MAX_GLOBE_ZOOM = 12;
+export const MAX_GLOBE_ZOOM = 40;
 export const HIGH_DETAIL_ZOOM_THRESHOLD = 2.5;
 const PRELOAD_DETAIL_ZOOM_THRESHOLD = 2.0;
-const ZOOM_BUTTON_STEP = 1.45;
+const ZOOM_BUTTON_STEP = 1.55;
 const SETTLE_DELAY_MS = 120;
 const MAX_INTERACTIVE_DPR = 1.5;
 const MAX_SETTLED_DPR = 1.75;
@@ -543,7 +543,8 @@ export function GloboInteractivo({
         const [tgtLon, tgtLat] = targetRotationRef.current;
         const dLon = ((tgtLon - curLon + 540) % 360) - 180;
         const dLat = tgtLat - curLat;
-        if (Math.hypot(dLon, dLat) < 0.35) {
+        const rotSnapThreshold = Math.max(0.03, 0.35 / zoomRef.current);
+        if (Math.hypot(dLon, dLat) < rotSnapThreshold) {
           rotationRef.current = [tgtLon, tgtLat];
           targetRotationRef.current = null;
         } else {
