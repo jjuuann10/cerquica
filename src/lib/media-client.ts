@@ -337,17 +337,50 @@ export function uploadBlobWithProgress(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const isDirectExternal = /^https?:\/\//i.test(url) && !url.startsWith(typeof window !== "undefined" ? window.location.origin : "");
+    let settled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearStall = () => {
+      if (stallTimer !== null) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const armStallTimer = (ms: number) => {
+      clearStall();
+      stallTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        xhr.abort();
+        reject(
+          new Error(
+            isDirectExternal
+              ? "La subida directa a Cloudflare no responde (posible bloqueo temporal de tu operadora durante LaLiga). Prueba con datos móviles o VPN."
+              : "La subida ha tardado demasiado sin respuesta. Revisa tu conexión e inténtalo de nuevo."
+          )
+        );
+      }, ms);
+    };
+
     xhr.open("PUT", url, true);
     xhr.setRequestHeader("Content-Type", contentType);
     if (cacheControl) {
       xhr.setRequestHeader("Cache-Control", cacheControl);
     }
+    armStallTimer(isDirectExternal ? 15_000 : 30_000);
+
     xhr.upload.onprogress = (evt) => {
+      armStallTimer(30_000);
       if (evt.lengthComputable && evt.total > 0) {
         onProgress(Math.round((evt.loaded / evt.total) * 100));
       }
     };
     xhr.onload = () => {
+      clearStall();
+      if (settled) return;
+      settled = true;
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress(100);
         resolve();
@@ -355,7 +388,12 @@ export function uploadBlobWithProgress(
         reject(new Error(`Error subiendo archivo (HTTP ${xhr.status})`));
       }
     };
-    xhr.onerror = () => reject(new Error("Error de red al subir el archivo"));
+    xhr.onerror = () => {
+      clearStall();
+      if (settled) return;
+      settled = true;
+      reject(new Error("Error de red al subir el archivo"));
+    };
     xhr.send(blob);
   });
 }

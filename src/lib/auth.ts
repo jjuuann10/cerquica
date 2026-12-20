@@ -127,6 +127,78 @@ export async function verifySessionToken(
   }
 }
 
+export interface UploadProxyTokenPayload {
+  key: string;
+  frameId?: string;
+  contentType: string;
+  maxBytes: number;
+  exp: number;
+}
+
+export async function signUploadProxyToken(
+  payload: Omit<UploadProxyTokenPayload, "exp">,
+  secret: string,
+  ttlSeconds: number = 600,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<string> {
+  const full: UploadProxyTokenPayload = {
+    key: payload.key,
+    ...(payload.frameId ? { frameId: payload.frameId } : {}),
+    contentType: payload.contentType,
+    maxBytes: payload.maxBytes,
+    exp: nowSec + ttlSeconds,
+  };
+  const encodedPayload = toBase64Url(encoder.encode(JSON.stringify(full)));
+  const key = await importHmacKey(secret);
+  const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(encodedPayload));
+  return `${encodedPayload}.${toBase64Url(new Uint8Array(sigBuf))}`;
+}
+
+export async function verifyUploadProxyToken(
+  token: string | null | undefined,
+  secret: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<UploadProxyTokenPayload | null> {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encodedPayload, encodedSig] = parts;
+  const sigBytes = fromBase64Url(encodedSig);
+  if (!sigBytes) return null;
+
+  const key = await importHmacKey(secret);
+  const expectedSigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(encodedPayload));
+  if (!bytesEqualConstantTime(sigBytes, new Uint8Array(expectedSigBuf))) return null;
+
+  const payloadBytes = fromBase64Url(encodedPayload);
+  if (!payloadBytes) return null;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(payloadBytes)) as Partial<UploadProxyTokenPayload>;
+    if (
+      typeof parsed.key !== "string" ||
+      typeof parsed.contentType !== "string" ||
+      typeof parsed.maxBytes !== "number" ||
+      !Number.isFinite(parsed.maxBytes) ||
+      parsed.maxBytes <= 0 ||
+      typeof parsed.exp !== "number" ||
+      parsed.exp <= nowSec
+    ) {
+      return null;
+    }
+    const frameId =
+      typeof parsed.frameId === "string" && UUID_REGEX.test(parsed.frameId) ? parsed.frameId : undefined;
+    return {
+      key: parsed.key,
+      ...(frameId ? { frameId } : {}),
+      contentType: parsed.contentType,
+      maxBytes: parsed.maxBytes,
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function parseCookies(cookieHeader: string | null): Record<string, string> {
   if (!cookieHeader) return {};
   const map: Record<string, string> = {};

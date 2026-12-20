@@ -16,6 +16,7 @@ import type { ServerEnv } from "./env";
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 export const MAX_THUMB_BYTES = 2 * 1024 * 1024;
+export const MAX_PROXY_UPLOAD_BYTES = 4 * 1024 * 1024;
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 export const R2_ACCOUNT_ID_REGEX = /^[a-f0-9]{32}$/i;
@@ -155,6 +156,7 @@ export interface R2Service {
   }>;
   createPresignedReadUrl(key: string, expiresInSec?: number): Promise<string>;
   getObject?(key: string, options?: { range?: string }): Promise<R2ObjectResponse | null>;
+  putObject?(key: string, body: Uint8Array, contentType: string, cacheControl?: string): Promise<void>;
   readSyncVersion(frameId?: string): Promise<SyncVersionPayload | null>;
   publishSyncVersion(payload: SyncVersionPayload, frameId?: string): Promise<void>;
   deleteKeys(keys: string[]): Promise<void>;
@@ -286,6 +288,19 @@ export function createR2Service(
         }
         throw err;
       }
+    },
+
+    async putObject(key, body, contentType, cacheControl = IMMUTABLE_CACHE_CONTROL) {
+      await client.send(
+        new PutObjectCommand({
+          Bucket: env.R2_BUCKET_NAME,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+          ContentLength: body.byteLength,
+          CacheControl: cacheControl,
+        })
+      );
     },
 
     async readSyncVersion(frameId) {

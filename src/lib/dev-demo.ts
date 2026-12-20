@@ -130,6 +130,13 @@ export function getDevDemoStore(): DevDemoStore {
         status: 200,
       };
     },
+    async putObject(key, body, contentType, cacheControl = IMMUTABLE_CACHE_CONTROL) {
+      objects.set(key, {
+        body: Buffer.from(body),
+        contentType,
+        cacheControl,
+      });
+    },
     async readSyncVersion(frameId) {
       const obj =
         (frameId ? objects.get(syncKeyForFrame(frameId)) : undefined) ??

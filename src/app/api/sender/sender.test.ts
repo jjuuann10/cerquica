@@ -10,6 +10,7 @@ import { GET as getMemories, POST as postMemory } from "./memories/route";
 import { DELETE as deleteMemory, PATCH as patchMemory } from "./memories/[id]/route";
 import { PATCH as patchSettings } from "./settings/route";
 import { GET as getStorage } from "./storage/route";
+import { PUT as putUploadProxy } from "./upload-proxy/route";
 import { POST as postUploadUrl } from "./upload-url/route";
 
 const SECRET = "z".repeat(40);
@@ -19,6 +20,7 @@ let senderCookieHeader = "";
 let repo: CerquicaRepository;
 let publishSyncVersion: ReturnType<typeof vi.fn>;
 let deleteKeys: ReturnType<typeof vi.fn>;
+let putObject: ReturnType<typeof vi.fn>;
 
 beforeEach(async () => {
   process.env.SESSION_SECRET = SECRET;
@@ -30,6 +32,7 @@ beforeEach(async () => {
   repo = createInMemoryRepository();
   publishSyncVersion = vi.fn(async () => {});
   deleteKeys = vi.fn(async () => {});
+  putObject = vi.fn(async () => {});
   const r2: R2Service = {
     createPresignedUpload: vi.fn(async (input) => ({
       uploadUrl: "https://r2.example/put-media",
@@ -39,6 +42,7 @@ beforeEach(async () => {
       thumbKey: input.includeThumb ? "thumbs/fake.jpg" : undefined,
     })),
     createPresignedReadUrl: vi.fn(async (key: string) => `https://r2.example/${key}`),
+    putObject,
     readSyncVersion: vi.fn(async () => null),
     publishSyncVersion,
     deleteKeys,
@@ -70,9 +74,43 @@ describe("sender API routes", () => {
       })
     );
     expect(ok.status).toBe(200);
-    const data = (await ok.json()) as { key: string; thumbKey: string };
+    const data = (await ok.json()) as { key: string; thumbKey: string; uploadUrl: string; thumbUploadUrl: string };
     expect(data.key).toMatch(/^media\//);
     expect(data.thumbKey).toMatch(/^thumbs\//);
+    expect(data.uploadUrl).toMatch(/^\/api\/sender\/upload-proxy\?token=/);
+    expect(data.thumbUploadUrl).toMatch(/^\/api\/sender\/upload-proxy\?token=/);
+
+    // Proxy upload succeeds with the signed token and rejects tampered tokens
+    const proxyRes = await putUploadProxy(
+      new Request(`http://localhost${data.uploadUrl}`, {
+        method: "PUT",
+        headers: { "Content-Type": "image/webp", cookie: senderCookieHeader },
+        body: new Uint8Array([1, 2, 3, 4]),
+      })
+    );
+    expect(proxyRes.status).toBe(200);
+    expect(putObject).toHaveBeenCalledWith(data.key, expect.any(Uint8Array), "image/webp", expect.any(String));
+
+    const badProxyRes = await putUploadProxy(
+      new Request("http://localhost/api/sender/upload-proxy?token=tampered.sig", {
+        method: "PUT",
+        headers: { "Content-Type": "image/webp", cookie: senderCookieHeader },
+        body: new Uint8Array([1, 2, 3, 4]),
+      })
+    );
+    expect(badProxyRes.status).toBe(400);
+
+    // Videos > 4 MB keep direct R2 presigned URL
+    const bigVideoRes = await postUploadUrl(
+      new Request("http://localhost/api/sender/upload-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: senderCookieHeader },
+        body: JSON.stringify({ kind: "video", mimeType: "video/mp4", sizeBytes: 10 * 1024 * 1024, includeThumb: false }),
+      })
+    );
+    expect(bigVideoRes.status).toBe(200);
+    const bigData = (await bigVideoRes.json()) as { uploadUrl: string };
+    expect(bigData.uploadUrl).toBe("https://r2.example/put-media");
 
     const bad = await postUploadUrl(
       new Request("http://localhost/api/sender/upload-url", {
