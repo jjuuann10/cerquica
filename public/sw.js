@@ -125,14 +125,17 @@ self.addEventListener("push", (event) => {
     if (event.data) payload.body = event.data.text();
   }
 
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
-      data: { url: payload.url || "/enviar" },
-    })
-  );
+  const options = {
+    body: payload.body,
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    data: { url: payload.url || "/enviar" },
+  };
+  if (typeof payload.tag === "string" && payload.tag.trim()) {
+    options.tag = payload.tag.trim();
+  }
+
+  event.waitUntil(self.registration.showNotification(payload.title, options));
 });
 
 self.addEventListener("notificationclick", (event) => {

@@ -38,16 +38,17 @@ export async function POST(request: Request) {
     }),
   ]);
 
-  const { notified, throttled } =
+  const { notified, throttled, delivered, total } =
     parsed.data.kind === "miss_you"
       ? await notifyMissYou(repo, {
           frameId: auth.frameId,
+          reactionId: reaction.id,
           senderName: settings.senderName,
           recipientLabel: settings.recipientLabel,
           fromMember: reaction.fromMember,
           caption: memory?.caption ?? memory?.location ?? null,
         })
-      : { notified: false, throttled: false };
+      : { notified: false, throttled: false, delivered: 0, total: 0 };
 
-  return NextResponse.json({ reaction, notified, throttled }, { status: 201 });
+  return NextResponse.json({ reaction, notified, throttled, delivered, total }, { status: 201 });
 }

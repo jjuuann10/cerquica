@@ -449,4 +449,48 @@ describe("MarcoClient", () => {
       expect(screen.queryByTestId("slide-outgoing")).not.toBeInTheDocument();
     });
   });
+
+  it("shows honest warning feedback when miss-you reaction fails delivery or is throttled", async () => {
+    const m1 = makeMemory("1", { caption: "Foto test" });
+    let callCount = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/frame/state")) {
+        return new Response(JSON.stringify({ settings: makeSettings(), memories: [m1], unreadQueue: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/frame/reactions")) {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({ reaction: { id: "r1" }, notified: false, throttled: false, delivered: 0, total: 1 }),
+            { status: 201 }
+          );
+        }
+        return new Response(
+          JSON.stringify({ reaction: { id: "r2" }, notified: false, throttled: true, delivered: 0, total: 0 }),
+          { status: 201 }
+        );
+      }
+      return new Response(JSON.stringify({ weather: null }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MarcoClient r2PublicUrl="/api/media" />);
+    expect(await screen.findByText("Foto test")).toBeInTheDocument();
+
+    const frameStage = screen.getByTestId("frame-stage");
+    fireEvent.touchStart(frameStage, { touches: [{ clientX: 200, clientY: 400 }] });
+    fireEvent.touchEnd(frameStage, { changedTouches: [{ clientX: 200, clientY: 280 }] });
+
+    fireEvent.click(await screen.findByRole("button", { name: /Te echo de menos/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mamá" }));
+    expect(await screen.findByText(/no se pudo entregar al móvil/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Te echo de menos/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Papá" }));
+    expect(await screen.findByText(/Aviso ya enviado hace unos segundos/i)).toBeInTheDocument();
+  });
 });

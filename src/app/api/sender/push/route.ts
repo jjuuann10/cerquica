@@ -32,14 +32,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Suscripción Web Push inválida" }, { status: 400 });
   }
 
+  const userAgent = request.headers.get("user-agent");
   await repo.upsertPushSubscription({
     userId: auth.userId,
     endpoint: parsed.data.endpoint,
     p256dh: parsed.data.keys.p256dh,
     auth: parsed.data.keys.auth,
-    userAgent: request.headers.get("user-agent"),
+    userAgent,
   });
-  return NextResponse.json({ ok: true });
+  let prunedDuplicates = 0;
+  if (auth.userId && userAgent) {
+    prunedDuplicates = await repo.pruneDevicePushSubscriptions(auth.userId, parsed.data.endpoint, userAgent);
+  }
+  return NextResponse.json({ ok: true, prunedDuplicates });
 }
 
 export async function DELETE(request: Request) {

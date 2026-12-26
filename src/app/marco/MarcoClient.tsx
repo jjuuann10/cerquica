@@ -13,7 +13,7 @@ import {
 import { loadCachedFrameState, saveCachedFrameState } from "@/lib/offline-store";
 import type { WeatherInfo } from "@/lib/weather";
 import { CartaEstreno } from "./components/CartaEstreno";
-import { ControlesMarco } from "./components/ControlesMarco";
+import { ControlesMarco, type MissYouResult } from "./components/ControlesMarco";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { GaleriaMarco } from "./components/GaleriaMarco";
 import { GloboInteractivo } from "./components/GloboInteractivo";
@@ -448,13 +448,17 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
     goToDeckIndex,
   ]);
 
-  // Menu auto-hide after 12s
-  const openMenu = useCallback(() => {
-    setMenuOpen(true);
-    setTapHintVisible(false);
+  // Menu auto-hide after 12s of inactivity
+  const resetMenuTimer = useCallback(() => {
     if (menuTimerRef.current) clearTimeout(menuTimerRef.current);
     menuTimerRef.current = setTimeout(() => setMenuOpen(false), 12_000);
   }, []);
+
+  const openMenu = useCallback(() => {
+    setMenuOpen(true);
+    setTapHintVisible(false);
+    resetMenuTimer();
+  }, [resetMenuTimer]);
 
   const closeMenu = useCallback(() => {
     setMenuOpen(false);
@@ -580,10 +584,10 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
     }
   };
 
-  const handleSendMissYou = async (fromMember?: string) => {
+  const handleSendMissYou = async (fromMember?: string): Promise<MissYouResult> => {
     spawnHeart(null, null);
     try {
-      await fetch(appendQueryParam("/api/frame/reactions", "frameId", previewFrameId), {
+      const res = await fetch(appendQueryParam("/api/frame/reactions", "frameId", previewFrameId), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -592,8 +596,22 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
           fromMember: fromMember ?? null,
         }),
       });
+      if (!res.ok) {
+        return { ok: false, notified: false, throttled: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        notified?: boolean;
+        throttled?: boolean;
+        total?: number;
+      };
+      return {
+        ok: true,
+        notified: Boolean(data.notified),
+        throttled: Boolean(data.throttled),
+        ...(typeof data.total === "number" ? { total: data.total } : {}),
+      };
     } catch {
-      // Offline silent
+      return { ok: false, notified: false, throttled: false };
     }
   };
 
@@ -880,6 +898,7 @@ function MarcoInner({ r2PublicUrl, previewFrameId }: MarcoClientProps) {
           isOffline={isOffline}
           videoUnmuted={videoUnmuted}
           onClose={closeMenu}
+          onUserActivity={resetMenuTimer}
           onOpenGallery={() => {
             closeMenu();
             setGalleryOpen(true);

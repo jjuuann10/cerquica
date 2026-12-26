@@ -222,6 +222,7 @@ export interface CerquicaRepository {
   }): Promise<ReactionRecord>;
   listRecentReactions(limit?: number, frameId?: string): Promise<ReactionRecord[]>;
   tryClaimPushSlot(cooldownSeconds: number, now?: Date, frameId?: string): Promise<boolean>;
+  resetPushSlot(expectedTimestamp: Date, frameId?: string): Promise<void>;
   upsertPushSubscription(sub: {
     userId?: string | null;
     endpoint: string;
@@ -229,6 +230,7 @@ export interface CerquicaRepository {
     auth: string;
     userAgent?: string | null;
   }): Promise<void>;
+  pruneDevicePushSubscriptions(userId: string, keepEndpoint: string, userAgent: string): Promise<number>;
   deletePushSubscription(endpoint: string): Promise<void>;
   listPushSubscriptions(userId?: string | null): Promise<PushSubscriptionRecord[]>;
   listPushSubscriptionsForFrame(frameId: string): Promise<PushSubscriptionRecord[]>;
@@ -930,6 +932,13 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       return rows.length > 0;
     },
 
+    async resetPushSlot(expectedTimestamp, frameId = DEFAULT_FRAME_ID) {
+      await db
+        .update(frameSettings)
+        .set({ lastPushSentAt: null })
+        .where(and(eq(frameSettings.frameId, frameId), eq(frameSettings.lastPushSentAt, expectedTimestamp)));
+    },
+
     async upsertPushSubscription(sub) {
       await db
         .insert(pushSubscriptions)
@@ -949,6 +958,18 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
             userAgent: sub.userAgent ?? null,
           },
         });
+    },
+
+    async pruneDevicePushSubscriptions(userId, keepEndpoint, userAgent) {
+      const cleanUa = userAgent.trim();
+      if (!userId || !cleanUa) return 0;
+      const rows = await db
+        .delete(pushSubscriptions)
+        .where(
+          sql`${pushSubscriptions.userId} = ${userId} AND ${pushSubscriptions.userAgent} = ${cleanUa} AND ${pushSubscriptions.endpoint} <> ${keepEndpoint}`
+        )
+        .returning({ id: pushSubscriptions.id });
+      return rows.length;
     },
 
     async deletePushSubscription(endpoint) {
@@ -1468,6 +1489,13 @@ export function createInMemoryRepository(): CerquicaRepository {
       return true;
     },
 
+    async resetPushSlot(expectedTimestamp, frameId = DEFAULT_FRAME_ID) {
+      const settings = getOrCreateSettings(frameId);
+      if (settings.lastPushSentAt === expectedTimestamp.toISOString()) {
+        settings.lastPushSentAt = null;
+      }
+    },
+
     async upsertPushSubscription(sub) {
       const existing = subMap.get(sub.endpoint);
       subMap.set(sub.endpoint, {
@@ -1479,6 +1507,19 @@ export function createInMemoryRepository(): CerquicaRepository {
         userAgent: sub.userAgent ?? null,
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       });
+    },
+
+    async pruneDevicePushSubscriptions(userId, keepEndpoint, userAgent) {
+      const cleanUa = userAgent.trim();
+      if (!userId || !cleanUa) return 0;
+      let removed = 0;
+      for (const [endpoint, sub] of subMap.entries()) {
+        if (sub.userId === userId && sub.userAgent === cleanUa && endpoint !== keepEndpoint) {
+          subMap.delete(endpoint);
+          removed += 1;
+        }
+      }
+      return removed;
     },
 
     async deletePushSubscription(endpoint) {

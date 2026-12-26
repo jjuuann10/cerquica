@@ -24,6 +24,13 @@ import type { FrameSettingsRecord, MemoryRecord } from "@/db/repository";
 import { calculateDaysUntilReturn } from "@/lib/frame-logic";
 import type { WeatherInfo } from "@/lib/weather";
 
+export interface MissYouResult {
+  ok: boolean;
+  notified: boolean;
+  throttled: boolean;
+  total?: number;
+}
+
 interface ControlesMarcoProps {
   settings: FrameSettingsRecord;
   currentMemory: MemoryRecord | null;
@@ -31,12 +38,13 @@ interface ControlesMarcoProps {
   isOffline: boolean;
   videoUnmuted: boolean;
   onClose: () => void;
+  onUserActivity?: () => void;
   onOpenGallery: () => void;
   onOpenGlobe: () => void;
   onReplayLetter: () => void;
   onTogglePin: () => void;
   onToggleVideoSound: () => void;
-  onSendMissYou: (fromMember?: string) => Promise<void>;
+  onSendMissYou: (fromMember?: string) => Promise<MissYouResult>;
 }
 
 function WeatherGlyph({ icon }: { icon: WeatherInfo["icon"] }) {
@@ -65,6 +73,7 @@ export function ControlesMarco({
   isOffline,
   videoUnmuted,
   onClose,
+  onUserActivity,
   onOpenGallery,
   onOpenGlobe,
   onReplayLetter,
@@ -73,23 +82,56 @@ export function ControlesMarco({
   onSendMissYou,
 }: ControlesMarcoProps) {
   const [pickingMember, setPickingMember] = useState(false);
-  const [sentFeedback, setSentFeedback] = useState<string | null>(null);
+  const [sendingMissYou, setSendingMissYou] = useState(false);
+  const [sentFeedback, setSentFeedback] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
 
   const daysLeft = calculateDaysUntilReturn(settings.returnDate, new Date());
   const isPinned = settings.albumMode === "pinned";
 
   const triggerMissYou = async (member?: string) => {
+    if (sendingMissYou) return;
+    onUserActivity?.();
     setPickingMember(false);
-    await onSendMissYou(member);
-    setSentFeedback(
-      member
-        ? `Aviso enviado a ${settings.senderName} de parte de ${member}`
-        : `Aviso enviado a ${settings.senderName}`
-    );
-    setTimeout(() => setSentFeedback(null), 3500);
+    setSendingMissYou(true);
+    try {
+      const result = await onSendMissYou(member);
+      onUserActivity?.();
+      if (!result.ok) {
+        setSentFeedback({
+          text: "No se pudo enviar el aviso (revisa el Wi-Fi)",
+          tone: "warn",
+        });
+      } else if (result.throttled) {
+        setSentFeedback({
+          text: "Aviso ya enviado hace unos segundos",
+          tone: "warn",
+        });
+      } else if (result.total === 0) {
+        setSentFeedback({
+          text: `Recuerdo guardado (${settings.senderName} aún no tiene avisos activados)`,
+          tone: "warn",
+        });
+      } else if (!result.notified && typeof result.total === "number" && result.total > 0) {
+        setSentFeedback({
+          text: "Guardado, pero no se pudo entregar al móvil",
+          tone: "warn",
+        });
+      } else {
+        setSentFeedback({
+          text: member
+            ? `Aviso enviado a ${settings.senderName} de parte de ${member}`
+            : `Aviso enviado a ${settings.senderName}`,
+          tone: "ok",
+        });
+      }
+      setTimeout(() => setSentFeedback(null), 4000);
+    } finally {
+      setSendingMissYou(false);
+    }
   };
 
   const handleMissYouClick = () => {
+    onUserActivity?.();
     if (settings.familyMembers.length > 0) {
       setPickingMember((prev) => !prev);
       return;
@@ -144,10 +186,22 @@ export function ControlesMarco({
       </div>
 
       {/* Bottom action dock */}
-      <div className="flex flex-col items-center gap-4" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="flex flex-col items-center gap-4"
+        onClick={(e) => {
+          e.stopPropagation();
+          onUserActivity?.();
+        }}
+      >
         {sentFeedback && (
-          <div className="rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-paper shadow-lg">
-            ❤️ {sentFeedback}
+          <div
+            className={`rounded-full px-6 py-2.5 text-sm font-semibold shadow-lg ${
+              sentFeedback.tone === "warn"
+                ? "border border-amber-300/35 bg-amber-950/90 text-amber-100"
+                : "bg-accent text-paper"
+            }`}
+          >
+            {sentFeedback.tone === "warn" ? `⚠️ ${sentFeedback.text}` : `❤️ ${sentFeedback.text}`}
           </div>
         )}
 
