@@ -11,6 +11,7 @@ import {
   isAllowedMediaKey,
   MAX_CHUNKED_PROXY_UPLOAD_BYTES,
   resolveR2ForFrame,
+  validateMediaMagicBytes,
 } from "@/lib/r2";
 import { getRuntime } from "@/lib/runtime";
 
@@ -39,6 +40,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
     }
     targetR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), sessionSecret).r2;
+  } else if (auth.userId && !auth.isInstanceAdmin) {
+    return NextResponse.json({ error: "Marco de destino requerido para la subida" }, { status: 403 });
   }
 
   if (!targetR2.putObject || !targetR2.getObjectBuffer) {
@@ -63,6 +66,13 @@ export async function POST(request: Request) {
     for (const part of buffers) {
       merged.set(part, offset);
       offset += part.byteLength;
+    }
+
+    if (!validateMediaMagicBytes(merged, payload.contentType)) {
+      return NextResponse.json(
+        { error: "El archivo ensamblado no coincide con el formato declarado" },
+        { status: 400 }
+      );
     }
 
     await targetR2.putObject(payload.key, merged, payload.contentType, IMMUTABLE_CACHE_CONTROL);

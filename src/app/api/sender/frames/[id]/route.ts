@@ -84,7 +84,24 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     ]);
   }
 
-  return NextResponse.json({ frame });
+  if (!frame) {
+    return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
+  }
+
+  const r2Info = resolveR2ForFrame(frame, r2, getEncryptionSecret(), getSessionSecret());
+  return NextResponse.json({
+    frame: {
+      id: frame.id,
+      name: frame.name,
+      pairCode: frame.pairCode,
+      inviteCode: frame.inviteCode ?? null,
+      isDefault: frame.isDefault,
+      hasCustomR2: r2Info.hasCustomR2,
+      storageGroup: r2Info.storageGroup,
+      bucketLabel: r2Info.bucketLabel,
+      createdAt: frame.createdAt,
+    },
+  });
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {

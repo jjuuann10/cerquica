@@ -388,10 +388,51 @@ describe("lightweight accounts, shared Homes (N:M), invites, RBAC, BYO-R2 & per-
     expect(homeAbuelos.role).toBe("owner");
     expect(homeAbuelos.bucketLabel).toBe("abuelos-r2");
 
-    // Verify encrypted blob in repository does NOT contain plaintext secret
+    // Verify encrypted blob in repository does NOT contain plaintext secret AND PATCH /frames/[id] never exposes r2ConfigEnc
     const storedAbuelos = await repo.getFrameById(homeAbuelos.id);
     expect(storedAbuelos?.r2ConfigEnc).toBeTruthy();
     expect(storedAbuelos?.r2ConfigEnc).not.toContain("marta-super-secret-value");
+
+    const renameAbuelos = await patchFrame(
+      new Request(`http://localhost/api/sender/frames/${homeAbuelos.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", cookie: martaCookie },
+        body: JSON.stringify({ name: "Casa Abuelos Norte" }),
+      }),
+      { params: Promise.resolve({ id: homeAbuelos.id }) }
+    );
+    expect(renameAbuelos.status).toBe(200);
+    const renameBody = (await renameAbuelos.json()) as { frame: Record<string, unknown> };
+    expect(renameBody.frame.r2ConfigEnc).toBeUndefined();
+    expect(renameBody.frame.hasCustomR2).toBe(true);
+
+    // Rejects arbitrary / non-media keys on POST /api/sender/memories (prevents arbitrary R2 deletion)
+    const badKeyMem = await postMemory(
+      new Request("http://localhost/api/sender/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: martaCookie },
+        body: JSON.stringify({
+          frameId: homeAbuelos.id,
+          type: "photo",
+          mediaKey: "sync/version.json",
+          mimeType: "image/webp",
+        }),
+      })
+    );
+    expect(badKeyMem.status).toBe(400);
+
+    // Rejects SSRF Web Push endpoints (non-HTTPS, localhost, cloud metadata IPs)
+    const ssrfPush = await postPush(
+      new Request("http://localhost/api/sender/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: martaCookie },
+        body: JSON.stringify({
+          endpoint: "http://169.254.169.254/latest/meta-data/",
+          keys: { p256dh: "p256-bad", auth: "auth-bad" },
+        }),
+      })
+    );
+    expect(ssrfPush.status).toBe(400);
 
     // InstanceAdmin (Juan) CAN still create a second Home without BYO-R2 (uses .env R2)
     const juanSecondHome = await postFrame(

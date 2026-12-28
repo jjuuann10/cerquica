@@ -47,10 +47,20 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
     }
     targetR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), sessionSecret).r2;
+  } else if (auth.userId && !auth.isInstanceAdmin) {
+    return NextResponse.json({ error: "Marco de destino requerido para la subida" }, { status: 403 });
   }
 
   if (!targetR2.putObject) {
     return NextResponse.json({ error: "Subida fragmentada no disponible" }, { status: 501 });
+  }
+
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > payload.chunkSizeBytes) {
+      return NextResponse.json({ error: "Fragmento demasiado grande" }, { status: 413 });
+    }
   }
 
   const bytes = new Uint8Array(await request.arrayBuffer());

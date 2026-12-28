@@ -17,7 +17,15 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(target);
   }
 
-  if (!secret) return NextResponse.next();
+  if (!secret) {
+    if (pathname.startsWith("/enviar") && pathname !== "/enviar/login") {
+      return NextResponse.redirect(new URL("/enviar/login", request.url));
+    }
+    if (pathname === "/") {
+      return NextResponse.redirect(new URL("/enviar/login", request.url));
+    }
+    return NextResponse.next();
+  }
 
   if (pathname.startsWith("/enviar") && pathname !== "/enviar/login") {
     const token = request.cookies.get(SENDER_COOKIE)?.value;

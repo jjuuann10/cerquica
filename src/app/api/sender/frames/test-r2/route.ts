@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
 import { requireSender } from "@/lib/auth";
 import { customR2ConfigSchema } from "@/lib/r2";
+import { checkAuthRateLimit, getClientIp } from "@/lib/rate-limit";
 import { getRuntime } from "@/lib/runtime";
 
 export async function POST(request: Request) {
   const denied = await requireSender(request);
   if (denied) return denied;
+
+  const limitKey = `test_r2:${getClientIp(request)}`;
+  const rate = checkAuthRateLimit(limitKey, { maxAttempts: 15, windowMs: 15 * 60_000 });
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: "Demasiados intentos comprobando R2. Espera unos minutos." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+    );
+  }
 
   let body: unknown;
   try {

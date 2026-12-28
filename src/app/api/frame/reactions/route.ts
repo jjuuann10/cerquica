@@ -27,13 +27,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos de reacción inválidos" }, { status: 400 });
   }
 
-  const [settings, memory, reaction] = await Promise.all([
+  let scopedMemory = null;
+  if (parsed.data.memoryId) {
+    const found = await repo.getMemoryById(parsed.data.memoryId);
+    if (!found || (found.frameId && found.frameId !== auth.frameId)) {
+      return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
+    }
+    scopedMemory = found;
+  }
+
+  const [settings, reaction] = await Promise.all([
     repo.getSettings(auth.frameId),
-    parsed.data.memoryId ? repo.getMemoryById(parsed.data.memoryId) : Promise.resolve(null),
     repo.createReaction({
       frameId: auth.frameId,
       kind: parsed.data.kind,
-      memoryId: parsed.data.memoryId ?? null,
+      memoryId: scopedMemory ? scopedMemory.id : null,
       fromMember: parsed.data.fromMember || null,
     }),
   ]);
@@ -46,7 +54,7 @@ export async function POST(request: Request) {
           senderName: settings.senderName,
           recipientLabel: settings.recipientLabel,
           fromMember: reaction.fromMember,
-          caption: memory?.caption ?? memory?.location ?? null,
+          caption: scopedMemory?.caption ?? scopedMemory?.location ?? null,
         })
       : { notified: false, throttled: false, delivered: 0, total: 0 };
 

@@ -1,9 +1,8 @@
 # Decisiones de Arquitectura y Proceso: Cuentas Ligeras, Hogares Compartidos (N:M), BYO-R2 y Pestaña «Marco» Compacta
 
 **Fecha:** 2026-12-14
-**Estado:** Implementado y verificado (`typecheck`, 80 tests en 25 suites, `lint` y `next build` en verde)
+**Estado:** Implementado y verificado
 **Migración SQL asociada:** [`src/db/migrations/0002_users_homes_byo_r2.sql`](../../../src/db/migrations/0002_users_homes_byo_r2.sql)
-**Referencia visual Stitch:** Pantalla
 
 ---
 
@@ -63,8 +62,8 @@ Cerquica nació como un marco digital de un único emisor hacia un único marco 
   - `push_subscriptions.user_id` vincula cada suscripción al usuario autenticado.
   - Cuando alguien en casa pulsa *«❤️ Te echo de menos»* en un marco, `notifyMissYou` consulta `listPushSubscriptionsForFrame(frameId)` y avisa exclusivamente a los miembros de ese Hogar.
 
-### 2.5 Rediseño Compacto de la Pestaña «Marco» en `/enviar` (Stitch v2)
-- **Decisión de diseño:** Reemplazar la lista vertical larga por un **hub compacto de navegación en 2 niveles** diseñado y aprobado primero en Google Stitch.
+### 2.5 Rediseño Compacto de la Pestaña «Marco» en `/enviar`
+- **Decisión de diseño:** Reemplazar la lista vertical larga por un **hub compacto de navegación en 2 niveles**.
 - **Cambios clave en UI:**
   - **Cabecera limpia:** Se elimina el botón `Ver marco` de la barra superior y se suprime por completo el banner y la sección *«Abrazos recibidos»*.
   - **Tarjeta `MARCO ACTIVO`:** Muestra el marco seleccionado (por defecto si solo hay uno), píldoras rápidas de cambio cuando el usuario pertenece a 2 o más Hogares, cajón plegable `+ Gestionar` (renombrar, eliminar y crear nuevo Hogar con formulario BYO-R2) y el botón ancho **`Ver marco`** directamente debajo apuntando a `/marco?frameId=<activeFrameId>`.

@@ -86,6 +86,12 @@ export async function PATCH(request: Request) {
   }
 
   const { resetWelcome, ...patch } = parsed.data;
+  if (patch.pinnedMemoryId) {
+    const pinnedMem = await repo.getMemoryById(patch.pinnedMemoryId);
+    if (!pinnedMem || (pinnedMem.frameId && pinnedMem.frameId !== frameIdOrError)) {
+      return NextResponse.json({ error: "El recuerdo fijado no pertenece a este marco" }, { status: 400 });
+    }
+  }
   const updatePatch: Parameters<typeof repo.updateSettings>[0] = { ...patch };
 
   if (patch.erasmusCity && patch.erasmusLat === undefined && patch.erasmusLon === undefined) {

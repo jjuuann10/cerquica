@@ -7,10 +7,13 @@ dist/
 build/
 .vercel/
 
-# Environment variables
+# Environment variables & private credentials
 .env
 .env.local
 .env.*.local
+*.pem
+*.key
+credentials.json
 
 # OS & Editor
 .DS_Store

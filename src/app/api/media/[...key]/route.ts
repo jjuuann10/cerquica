@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getEncryptionSecret, getSessionSecret, resolveFrameAuth } from "@/lib/auth";
+import { isLocalDemoEnabled } from "@/lib/dev-demo";
 import {
   clampMediaRange,
   isAllowedMediaKey,
@@ -9,6 +10,14 @@ import {
 import { getRuntime } from "@/lib/runtime";
 
 const PRIVATE_MEDIA_CACHE_CONTROL = "private, max-age=31536000, immutable";
+const SAFE_MEDIA_CONTENT_TYPES = new Set([
+  "image/webp",
+  "image/jpeg",
+  "image/png",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+]);
 
 function isAppleSafariUserAgent(userAgent: string | null): boolean {
   if (!userAgent) return false;
@@ -25,13 +34,20 @@ function isAppleSafariUserAgent(userAgent: string | null): boolean {
   );
 }
 
-function resolveMediaContentType(storedType: string, userAgent: string | null): string {
+function resolveMediaContentType(storedType: string, userAgent: string | null, allowSvg: boolean): string {
+  const normalized = storedType.toLowerCase().split(";")[0]?.trim() ?? "";
   // Android Chrome / WebView rejects `video/quicktime` under `nosniff`, even when FFmpeg can demux
   // H.264/HEVC inside a `.mov` container as `video/mp4`. Keep `video/quicktime` for native Safari.
-  if (storedType.toLowerCase() === "video/quicktime" && !isAppleSafariUserAgent(userAgent)) {
+  if (normalized === "video/quicktime" && !isAppleSafariUserAgent(userAgent)) {
     return "video/mp4";
   }
-  return storedType;
+  if (SAFE_MEDIA_CONTENT_TYPES.has(normalized)) {
+    return normalized;
+  }
+  if (allowSvg && normalized === "image/svg+xml") {
+    return "image/svg+xml";
+  }
+  return "application/octet-stream";
 }
 
 export async function GET(request: Request, context: { params: Promise<{ key: string[] }> }) {
@@ -39,9 +55,10 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
   const auth = await resolveFrameAuth(request, repo);
   if (auth instanceof NextResponse) return auth;
 
+  const allowSvg = isLocalDemoEnabled();
   const { key } = await context.params;
   const fullKey = key.join("/");
-  if (!isAllowedMediaKey(fullKey)) {
+  if (!isAllowedMediaKey(fullKey, { allowSvg })) {
     return NextResponse.json({ error: "Clave de archivo inválida" }, { status: 400 });
   }
 
@@ -53,16 +70,27 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
       return NextResponse.json({ error: "Acceso denegado a este archivo" }, { status: 403 });
     }
   } else {
-    // Sender: resolve owning frame for BYO-R2 transparency and verify membership when user-scoped
-    const ownerFrame = await repo.findFrameForMediaKey(fullKey);
-    if (ownerFrame) {
+    // Sender: resolve owning frames for BYO-R2 transparency and enforce membership when user-scoped
+    const owningFrames = await repo.findFramesForMediaKey(fullKey);
+    if (owningFrames.length > 0) {
       if (auth.userId) {
-        const member = await repo.getMembership(ownerFrame.id, auth.userId);
-        if (!member) {
+        let matchedFrame = null;
+        for (const candidate of owningFrames) {
+          const member = await repo.getMembership(candidate.id, auth.userId);
+          if (member) {
+            matchedFrame = candidate;
+            break;
+          }
+        }
+        if (!matchedFrame) {
           return NextResponse.json({ error: "Acceso denegado a este archivo" }, { status: 403 });
         }
+        targetFrame = matchedFrame;
+      } else {
+        targetFrame = owningFrames[0];
       }
-      targetFrame = ownerFrame;
+    } else if (auth.userId) {
+      return NextResponse.json({ error: "Acceso denegado a este archivo" }, { status: 403 });
     }
   }
 
@@ -75,12 +103,13 @@ export async function GET(request: Request, context: { params: Promise<{ key: st
       if (!obj) {
         return NextResponse.json({ error: "Archivo no encontrado" }, { status: 404 });
       }
-      const contentType = resolveMediaContentType(obj.contentType, request.headers.get("user-agent"));
+      const contentType = resolveMediaContentType(obj.contentType, request.headers.get("user-agent"), allowSvg);
       const headers = new Headers({
         "Content-Type": contentType,
         "Cache-Control": PRIVATE_MEDIA_CACHE_CONTROL,
         "Accept-Ranges": "bytes",
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
         Vary: "Cookie, User-Agent",
       });
       if (obj.contentLength !== undefined) {

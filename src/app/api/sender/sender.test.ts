@@ -89,22 +89,34 @@ describe("sender API routes", () => {
     expect(data.uploadUrl).toMatch(/^\/api\/sender\/upload-proxy\?token=/);
     expect(data.thumbUploadUrl).toMatch(/^\/api\/sender\/upload-proxy\?token=/);
 
-    // Proxy upload succeeds with the signed token and rejects tampered tokens
+    // Proxy upload succeeds with valid WebP magic bytes and rejects forged payloads or tampered tokens
+    const validWebp = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+    ]);
     const proxyRes = await putUploadProxy(
       new Request(`http://localhost${data.uploadUrl}`, {
         method: "PUT",
         headers: { "Content-Type": "image/webp", cookie: senderCookieHeader },
-        body: new Uint8Array([1, 2, 3, 4]),
+        body: validWebp,
       })
     );
     expect(proxyRes.status).toBe(200);
     expect(putObject).toHaveBeenCalledWith(data.key, expect.any(Uint8Array), "image/webp", expect.any(String));
 
+    const forgedHtmlRes = await putUploadProxy(
+      new Request(`http://localhost${data.uploadUrl}`, {
+        method: "PUT",
+        headers: { "Content-Type": "image/webp", cookie: senderCookieHeader },
+        body: new TextEncoder().encode("<html><script>alert(1)</script></html>"),
+      })
+    );
+    expect(forgedHtmlRes.status).toBe(400);
+
     const badProxyRes = await putUploadProxy(
       new Request("http://localhost/api/sender/upload-proxy?token=tampered.sig", {
         method: "PUT",
         headers: { "Content-Type": "image/webp", cookie: senderCookieHeader },
-        body: new Uint8Array([1, 2, 3, 4]),
+        body: validWebp,
       })
     );
     expect(badProxyRes.status).toBe(400);
@@ -124,11 +136,12 @@ describe("sender API routes", () => {
     };
     expect(medData.chunkedUpload?.chunkCount).toBe(2);
 
+    // Minimal valid ISO-BMFF (MP4) header split across two chunks: ....ftyp + isom
     const c0 = await putUploadChunk(
       new Request(`http://localhost${medData.chunkedUpload!.chunkUrl}&index=0`, {
         method: "PUT",
         headers: { "Content-Type": "application/octet-stream", cookie: senderCookieHeader },
-        body: new Uint8Array([10, 20, 30]),
+        body: new Uint8Array([0x00, 0x00, 0x00, 0x10, 0x66, 0x74]),
       })
     );
     expect(c0.status).toBe(200);
@@ -136,7 +149,7 @@ describe("sender API routes", () => {
       new Request(`http://localhost${medData.chunkedUpload!.chunkUrl}&index=1`, {
         method: "PUT",
         headers: { "Content-Type": "application/octet-stream", cookie: senderCookieHeader },
-        body: new Uint8Array([40, 50]),
+        body: new Uint8Array([0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
       })
     );
     expect(c1.status).toBe(200);
@@ -148,7 +161,9 @@ describe("sender API routes", () => {
       })
     );
     expect(comp.status).toBe(200);
-    expect(Array.from(objectStore.get(medData.key) ?? [])).toEqual([10, 20, 30, 40, 50]);
+    expect(Array.from(objectStore.get(medData.key) ?? [])).toEqual([
+      0x00, 0x00, 0x00, 0x10, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d,
+    ]);
 
     // Huge videos > 36 MB keep direct R2 presigned URL
     const hugeVideoRes = await postUploadUrl(

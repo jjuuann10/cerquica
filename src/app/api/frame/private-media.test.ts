@@ -101,6 +101,12 @@ describe("private R2 media & sync endpoints", () => {
       { params: Promise.resolve({ key: ["media", "..", "secret.txt"] }) }
     );
     expect(traversal.status).toBe(400);
+
+    const svgDenied = await getMedia(
+      new Request("http://localhost/api/media/media/xss.svg", { headers: { cookie: frameCookie } }),
+      { params: Promise.resolve({ key: ["media", "xss.svg"] }) }
+    );
+    expect(svgDenied.status).toBe(400);
   });
 
   it("streams authenticated /api/media requests directly from R2 (bypassing ISP R2 blocks) and denies other frame's media with 403", async () => {
@@ -128,6 +134,7 @@ describe("private R2 media & sync endpoints", () => {
     expect(mRes.status).toBe(200);
     expect(mRes.headers.get("content-type")).toBe("image/webp");
     expect(mRes.headers.get("cache-control")).toContain("private");
+    expect(mRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
     expect(mRes.headers.get("accept-ranges")).toBe("bytes");
     expect(await mRes.text()).toBe("bytes:media/5ce4a37f-5e43-4d2e-b32f-198be771f254.webp");
 

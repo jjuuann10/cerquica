@@ -8,6 +8,7 @@ import {
   MAX_THUMB_BYTES,
   MAX_VIDEO_BYTES,
   resolveR2ForFrame,
+  validateMediaMagicBytes,
   validateUploadRequest,
   verifyR2Connection,
 } from "./r2";
@@ -113,5 +114,26 @@ describe("r2 upload validation & presigned URLs", () => {
     expect(clampMediaRange("bytes=-5000", 1000)).toBe("bytes=-1000");
     expect(clampMediaRange("bytes=100-50", 1000)).toBeUndefined();
     expect(clampMediaRange("bytes=0-10, 20-30", 1000)).toBeUndefined();
+  });
+
+  it("validates real media file magic bytes and rejects forged payloads", () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+    const mp4 = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
+    const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42]);
+    const html = new TextEncoder().encode("<svg onload=alert(1)>");
+
+    expect(validateMediaMagicBytes(jpeg, "image/jpeg")).toBe(true);
+    expect(validateMediaMagicBytes(png, "image/png")).toBe(true);
+    expect(validateMediaMagicBytes(webp, "image/webp")).toBe(true);
+    expect(validateMediaMagicBytes(mp4, "video/mp4")).toBe(true);
+    expect(validateMediaMagicBytes(mp4, "video/quicktime")).toBe(true);
+    expect(validateMediaMagicBytes(webm, "video/webm")).toBe(true);
+
+    expect(validateMediaMagicBytes(html, "image/jpeg")).toBe(false);
+    expect(validateMediaMagicBytes(html, "image/webp")).toBe(false);
+    expect(validateMediaMagicBytes(jpeg, "image/png")).toBe(false);
+    expect(validateMediaMagicBytes(new Uint8Array([1, 2]), "image/webp")).toBe(false);
   });
 });

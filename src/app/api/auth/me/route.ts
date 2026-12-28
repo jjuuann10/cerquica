@@ -4,18 +4,19 @@ import { getRuntime } from "@/lib/runtime";
 
 export async function GET(request: Request) {
   const { repo } = getRuntime();
-  const userCount = await repo.countUsers();
+  const admin = await repo.getInstanceAdmin();
+  const needsBootstrap = !admin;
   const cookies = parseCookies(request.headers.get("cookie"));
   const session = await verifySessionToken(cookies[SENDER_COOKIE], ["sender"], getSessionSecret());
 
   if (!session) {
     return NextResponse.json(
-      { user: null, needsBootstrap: userCount === 0 },
+      { user: null, needsBootstrap },
       { headers: { "Cache-Control": "no-store" } }
     );
   }
 
-  const user = session.userId ? await repo.getUserById(session.userId) : await repo.getInstanceAdmin();
+  const user = session.userId ? await repo.getUserById(session.userId) : admin;
   return NextResponse.json(
     {
       user: user
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
             isInstanceAdmin: user.isInstanceAdmin,
           }
         : null,
-      needsBootstrap: userCount === 0,
+      needsBootstrap,
     },
     { headers: { "Cache-Control": "no-store" } }
   );

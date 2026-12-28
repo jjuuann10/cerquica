@@ -8,7 +8,8 @@ import {
   resolveSenderAuth,
   resolveSenderFrameId,
 } from "@/lib/auth";
-import { resolveR2ForFrame } from "@/lib/r2";
+import { isLocalDemoEnabled } from "@/lib/dev-demo";
+import { isAllowedMediaKey, resolveR2ForFrame } from "@/lib/r2";
 import { getRuntime, publishSyncBestEffort } from "@/lib/runtime";
 
 const createMemorySchema = z
@@ -88,6 +89,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Datos inválidos" }, { status: 400 });
   }
 
+  const allowSvg = isLocalDemoEnabled();
+  if (parsed.data.type !== "note") {
+    if (!parsed.data.mediaKey || !isAllowedMediaKey(parsed.data.mediaKey, { allowSvg })) {
+      return NextResponse.json({ error: "Clave de archivo multimedia inválida" }, { status: 400 });
+    }
+    if (parsed.data.thumbKey && !isAllowedMediaKey(parsed.data.thumbKey, { allowSvg })) {
+      return NextResponse.json({ error: "Clave de miniatura inválida" }, { status: 400 });
+    }
+  }
+
   let targetFrameIds: string[];
   if (parsed.data.frameIds && parsed.data.frameIds.length > 0) {
     targetFrameIds = Array.from(new Set(parsed.data.frameIds));
@@ -107,6 +118,27 @@ export async function POST(request: Request) {
   for (const frameId of targetFrameIds) {
     const access = await requireFrameAccess(repo, auth, frameId, "member");
     if (access instanceof NextResponse) return access;
+  }
+
+  // Prevent cross-tenant media hijacking: if a mediaKey/thumbKey already belongs to other frame(s),
+  // the caller must be a member of at least one of those owning frames.
+  if (parsed.data.type !== "note" && auth.userId) {
+    const keysToCheck = [parsed.data.mediaKey, parsed.data.thumbKey].filter((k): k is string => Boolean(k));
+    for (const key of keysToCheck) {
+      const owningFrames = await repo.findFramesForMediaKey(key);
+      if (owningFrames.length > 0) {
+        let canReuse = false;
+        for (const ownerFrame of owningFrames) {
+          if (await repo.getMembership(ownerFrame.id, auth.userId)) {
+            canReuse = true;
+            break;
+          }
+        }
+        if (!canReuse) {
+          return NextResponse.json({ error: "No tienes acceso al archivo multimedia especificado" }, { status: 403 });
+        }
+      }
+    }
   }
 
   let locationLat = parsed.data.locationLat ?? null;

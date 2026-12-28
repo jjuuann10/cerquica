@@ -5,6 +5,7 @@ import {
   getSessionSecret,
   requireFrameAccess,
   resolveSenderAuth,
+  resolveSenderFrameId,
   signChunkedUploadToken,
   signUploadProxyToken,
 } from "@/lib/auth";
@@ -50,16 +51,23 @@ export async function POST(request: Request) {
   }
 
   const sessionSecret = getSessionSecret();
-  let targetR2 = r2;
+  let targetFrameId: string;
   if (parsed.data.frameId) {
-    const access = await requireFrameAccess(repo, auth, parsed.data.frameId, "member");
-    if (access instanceof NextResponse) return access;
-    const frame = await repo.getFrameById(parsed.data.frameId);
-    if (!frame) {
-      return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
-    }
-    targetR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), sessionSecret).r2;
+    targetFrameId = parsed.data.frameId;
+  } else {
+    const resolvedId = await resolveSenderFrameId(request, repo, auth);
+    if (resolvedId instanceof NextResponse) return resolvedId;
+    targetFrameId = resolvedId;
   }
+
+  const access = await requireFrameAccess(repo, auth, targetFrameId, "member");
+  if (access instanceof NextResponse) return access;
+
+  const frame = await repo.getFrameById(targetFrameId);
+  if (!frame) {
+    return NextResponse.json({ error: "Marco no encontrado" }, { status: 404 });
+  }
+  const targetR2 = resolveR2ForFrame(frame, r2, getEncryptionSecret(), sessionSecret).r2;
 
   const signed = await targetR2.createPresignedUpload(parsed.data);
 
@@ -75,7 +83,7 @@ export async function POST(request: Request) {
       const token = await signUploadProxyToken(
         {
           key: signed.key,
-          ...(parsed.data.frameId ? { frameId: parsed.data.frameId } : {}),
+          frameId: targetFrameId,
           contentType: parsed.data.mimeType,
           maxBytes: Math.min(MAX_PROXY_UPLOAD_BYTES, parsed.data.sizeBytes + 1024),
         },
@@ -91,7 +99,7 @@ export async function POST(request: Request) {
         {
           uploadId: crypto.randomUUID(),
           key: signed.key,
-          ...(parsed.data.frameId ? { frameId: parsed.data.frameId } : {}),
+          frameId: targetFrameId,
           contentType: parsed.data.mimeType,
           totalBytes: parsed.data.sizeBytes,
           chunkSizeBytes: PROXY_CHUNK_BYTES,
@@ -117,7 +125,7 @@ export async function POST(request: Request) {
       const thumbToken = await signUploadProxyToken(
         {
           key: signed.thumbKey,
-          ...(parsed.data.frameId ? { frameId: parsed.data.frameId } : {}),
+          frameId: targetFrameId,
           contentType: "image/jpeg",
           maxBytes: thumbMax,
         },

@@ -160,6 +160,7 @@ export interface CerquicaRepository {
   regenerateInviteCode(frameId: string): Promise<string | null>;
   updateFrameR2Config(frameId: string, r2ConfigEnc: string | null): Promise<FrameRecord | null>;
   findFrameForMediaKey(key: string): Promise<FrameRecord | null>;
+  findFramesForMediaKey(key: string): Promise<FrameRecord[]>;
 
   // Frames
   listFrames(): Promise<FrameRecord[]>;
@@ -231,7 +232,7 @@ export interface CerquicaRepository {
     userAgent?: string | null;
   }): Promise<void>;
   pruneDevicePushSubscriptions(userId: string, keepEndpoint: string, userAgent: string): Promise<number>;
-  deletePushSubscription(endpoint: string): Promise<void>;
+  deletePushSubscription(endpoint: string, userId?: string | null): Promise<void>;
   listPushSubscriptions(userId?: string | null): Promise<PushSubscriptionRecord[]>;
   listPushSubscriptionsForFrame(frameId: string): Promise<PushSubscriptionRecord[]>;
 }
@@ -240,7 +241,7 @@ const DEFAULT_WELCOME_LETTER =
   "A partir de hoy, esta es vuestra ventana a mi viaje. Cada vez que miréis el marco, estaré un poco más cerquica.";
 
 function generateCode(prefix: string): string {
-  const bytes = new Uint8Array(4);
+  const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   return `${prefix}-${hex}`;
@@ -570,6 +571,19 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
         .where(or(eq(memories.mediaKey, key), eq(memories.thumbKey, key)))
         .limit(1);
       return rows[0] ? mapFrameRow(rows[0].frame) : null;
+    },
+
+    async findFramesForMediaKey(key) {
+      const rows = await db
+        .select({ frame: frames })
+        .from(memories)
+        .innerJoin(frames, eq(memories.frameId, frames.id))
+        .where(or(eq(memories.mediaKey, key), eq(memories.thumbKey, key)));
+      const unique = new Map<string, FrameRecord>();
+      for (const r of rows) {
+        if (!unique.has(r.frame.id)) unique.set(r.frame.id, mapFrameRow(r.frame));
+      }
+      return Array.from(unique.values());
     },
 
     async listFrames() {
@@ -972,7 +986,13 @@ export function createDbRepository(db: CerquicaDb): CerquicaRepository {
       return rows.length;
     },
 
-    async deletePushSubscription(endpoint) {
+    async deletePushSubscription(endpoint, userId) {
+      if (userId) {
+        await db
+          .delete(pushSubscriptions)
+          .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, userId)));
+        return;
+      }
       await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
     },
 
@@ -1200,6 +1220,15 @@ export function createInMemoryRepository(): CerquicaRepository {
       if (!mem) return null;
       const frame = frameList.find((f) => f.id === (mem.frameId ?? DEFAULT_FRAME_ID));
       return frame ? { ...frame } : null;
+    },
+
+    async findFramesForMediaKey(key) {
+      const ids = new Set(
+        memoryList
+          .filter((m) => m.mediaKey === key || m.thumbKey === key)
+          .map((m) => m.frameId ?? DEFAULT_FRAME_ID)
+      );
+      return frameList.filter((f) => ids.has(f.id)).map((f) => ({ ...f }));
     },
 
     async listFrames() {
@@ -1522,7 +1551,11 @@ export function createInMemoryRepository(): CerquicaRepository {
       return removed;
     },
 
-    async deletePushSubscription(endpoint) {
+    async deletePushSubscription(endpoint, userId) {
+      if (userId) {
+        const existing = subMap.get(endpoint);
+        if (!existing || existing.userId !== userId) return;
+      }
       subMap.delete(endpoint);
     },
 

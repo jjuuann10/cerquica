@@ -6,16 +6,19 @@ Lista viva de tareas pendientes, en curso y completadas del proyecto.
 
 ## Próximas tareas (Backlog)
 
-- [ ] **Montaje físico definitivo en la tablet Lenovo Tab M10 (3ª Gen)**
-  - Activar *Protección de batería* (40 % – 60 %) en ajustes de Lenovo.
-  - Configurar Fully Kiosk Browser apuntando a `/marco` en pantalla completa, arranque automático y pantalla siempre encendida.
-  - Emparejar mediante enlace mágico y verificar modo offline + modo noche.
+- [ ] **Internacionalización (i18n)** — soporte opcional de inglés además de español en `/marco` y `/enviar`.
+- [ ] **Botón «Deploy with Vercel»** — plantilla 1-clic con guía guiada para nuevos usuarios self-hosted.
+- [ ] **Publicación de APK firmada en GitHub Releases** — release precompilada de `Cerquica Guard` para usuarios que prefieran no compilar con Gradle.
 
 ---
 
 ## Completadas
 
-- [x] **Rediseño compacto de la pestaña «Marco» en `/enviar` (móvil)** — cabecera limpia sin `Ver marco` ni sección de abrazos recibidos, tarjeta `MARCO ACTIVO` con selector de marcos, cajón `+ Gestionar` y botón `Ver marco` justo debajo apuntando a `/marco?frameId=<marcoActivo>`, y 4 botones táctiles hacia subvistas de detalle con botón `← Volver` (*Estado del marco*, *Ajustes del marco*, *Respaldo y espacio en R2* y *Recuerdos enviados (`n`)* con buscador integrado), siguiendo el diseño aprobado en Google Stitch.
+- [x] **Auditoría integral de seguridad pre-lanzamiento y preparación Open Source** — validación de magic bytes en proxy de subidas, prevención de SSRF en Web Push y BYO-R2, aislamiento estricto de medios multi-hogar con `Content-Security-Policy: default-src 'none'; sandbox`, códigos de emparejamiento/invitación de 64 bits, sanitización de respuestas JSON, `SECURITY.md`, `CONTRIBUTING.md` y CI en GitHub Actions.
+- [x] **APK Android «Cerquica Guard» (protección de batería 24/7 con Tapo P100 local)** — proyecto Gradle Kotlin + Jetpack Compose Material 3 en `android-guard/` (`com.cerquica.guard`, `minSdk 26`, `targetSdk 34`), cliente local KLAP v2 en Kotlin puro con fallback KLAP v1 y re-handshake automático en `403`, histéresis `30 % – 60 %` con verificación real `EXTRA_PLUGGED` + backoff, `ForegroundService` (`specialUse`), `BootReceiver`, watchdog `WorkManager` cada 15 min, credenciales cifradas con `EncryptedSharedPreferences` y 14/14 tests unitarios pasando.
+- [x] **Endurecimiento de producción, landing estática y Vercel Firewall** — `ENCRYPTION_KEY` separada de `SESSION_SECRET`, landing estática pública en `landing/`, sincronización 0-compute en Neon, proxy de medios y subidas fragmentadas anti-bloqueos ISP y reglas recomendadas de Vercel Firewall.
+
+- [x] **Rediseño compacto de la pestaña «Marco» en `/enviar` (móvil)** — cabecera limpia sin `Ver marco` ni sección de abrazos recibidos, tarjeta `MARCO ACTIVO` con selector de marcos, cajón `+ Gestionar` y botón `Ver marco` justo debajo apuntando a `/marco?frameId=<marcoActivo>`, y 4 botones táctiles hacia subvistas de detalle con botón `← Volver` (*Estado del marco*, *Ajustes del marco*, *Respaldo y espacio en R2* y *Recuerdos enviados (`n`)* con buscador integrado).
 - [x] **Cuentas ligeras, Hogares compartidos (N:M) y almacenamiento BYO-R2 por Hogar** — migración `0002_users_homes_byo_r2.sql` con tablas `users` (`scrypt`) y `home_members` (`owner` | `member`), bootstrap único de `instanceAdmin` en `/enviar/login` sin registro público, invitaciones `/unirse?code=...` con alta ligera o unión en 1 clic, BYO-R2 cifrado con AES-256-GCM obligatorio para Hogares creados por usuarios no admin (con prueba en vivo y copia rápida de CORS), deduplicación por `storageGroup` en envíos multi-Hogar, RBAC completo en API y UI, atribución de autoría en `/marco` y Web Push filtrado por miembros del Hogar. Documentación completa en `docs/superpowers/specs/2026-12-14-hogares-byo-r2-y-marco-compacto.md`.
 
 - [x] **Soporte multi-marco en la app del emisor (`/enviar`)** — tabla `frames`, columna `frame_id` en `memories`/`reactions`/`frame_settings`, migración `0001_multi_frame.sql`, sincronización aislada `sync/<frameId>/version.json`, emparejamiento por código de marco, selector de marcos en `/enviar`, envío simultáneo a varios marcos sin borrar medios compartidos antes de tiempo y caché offline por marco.

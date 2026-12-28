@@ -99,26 +99,22 @@ El movimiento debe sentirse pausado, sereno y afectuoso (nunca elástico ni fren
 
 ---
 
-## 6. Arquitectura Visual por Pantalla y Referencia en Google Stitch
-
-El sistema de diseño y las 4 pantallas de referencia están guardados en Google Stitch:
-- **Proyecto Stitch:** `Cerquica — Marco Digital Conectado`
-- **Design System Stitch:** `Cerquica — Postal Cálida & Marco Vivo`
+## 6. Arquitectura Visual por Pantalla
 
 ### 6.1 Modo Marco (`/marco` — Pantalla táctil horizontal en casa)
 Pensado para padres, madres y abuelos. Debe ser imposible perderse:
 - **Visor principal (`VisorCuadro.tsx`):** foto limpia a pantalla completa + pie de foto en viñeta inferior derecha. En reposo no hay UI flotante.
-- **Menú táctil (`ControlesMarco.tsx` — Stitch `Cerquica - Marco Digital`):** se abre deslizando hacia arriba.
+- **Menú táctil (`ControlesMarco.tsx`):** se abre deslizando hacia arriba.
   - Arriba izquierda: píldoras de cristal espresso con cuenta atrás y clima de la ciudad Erasmus.
   - Arriba derecha: `<CerquicaWordmark size="md" />` + botón `Cerrar menú`.
   - Abajo centro: dock flotante de nogal esmerilado encabezado por el botón terracota **`Te echo de menos`** (con selector de quién envía el abrazo si hay familiares configurados), junto a `Mapa`, `Galería`, `Carta`, `Fijar foto` y control de audio si hay vídeo.
-- **Regalo pendiente (`RegaloPendiente.tsx` — Stitch `Cerquica - Regalo Pendiente`):** cuando llegan recuerdos sin abrir, el marco se convierte en un ritual de desempaquetado con caja terracota + lazo dorado, insignia `Buenos días` (si es regalo matinal), etiqueta de papel algodón (`#fbf6ee`) con *«{senderName} os ha mandado algo»*, CTA grande `Toca para abrir` y firma discreta `<CerquicaWordmark size="sm" />` abajo.
+- **Regalo pendiente (`RegaloPendiente.tsx`):** cuando llegan recuerdos sin abrir, el marco se convierte en un ritual de desempaquetado con caja terracota + lazo dorado, insignia `Buenos días` (si es regalo matinal), etiqueta de papel algodón (`#fbf6ee`) con *«{senderName} os ha mandado algo»*, CTA grande `Toca para abrir` y firma discreta `<CerquicaWordmark size="sm" />` abajo.
 - **Postal de cuenta atrás (`PostalCuentaAtras.tsx`) y Carta de estreno (`CartaEstreno.tsx`):** tarjetas centradas de papel algodón `#fbf6ee` sobre fondo radial oscuro, rematadas con `<CerquicaWordmark tone="ink" brackets />` o firma inferior.
-- **Mapa Globo Interactivo (`GloboInteractivo.tsx` — Stitch `Cerquica - Mapa de Recuerdos`):** globo 3D editorial en tonos cálidos con arco dorado entre casa y la ciudad Erasmus, cabecera con `<CerquicaIsotipo showBackdrop={false} />` + `<CerquicaWordmark />`, controles táctiles grandes (`+`, `-`, centrar en Europa) y panel lateral con miniaturas y notas del lugar seleccionado.
+- **Mapa Globo Interactivo (`GloboInteractivo.tsx`):** globo 3D editorial en tonos cálidos con arco dorado entre casa y la ciudad Erasmus, cabecera con `<CerquicaIsotipo showBackdrop={false} />` + `<CerquicaWordmark />`, controles táctiles grandes (`+`, `-`, centrar en Europa) y panel lateral con miniaturas y notas del lugar seleccionado.
 - **Galería (`GaleriaMarco.tsx`) y Modo Noche (`ModoNoche.tsx`):** filtros táctiles grandes agrupados por mes y modo noche ultra-tenue con opción de despertar temporalmente.
 
 ### 6.2 Modo Emisor (`/enviar` — PWA móvil vertical)
-Pensado para enviar un recuerdo en menos de 10 segundos con el pulgar (`EnviarClient.tsx` — Stitch `Cerquica - Modo Emisor` y pantalla aprobada para la pestaña **Marco**):
+Pensado para enviar un recuerdo en menos de 10 segundos con el pulgar (`EnviarClient.tsx`):
 - **Cabecera limpia:** `<CerquicaIsotipo />` + `<CerquicaWordmark as="h1" />` + píldora dorada `Marco activo` (si el marco ha reportado actividad) + subtítulo *«Enviando desde {ciudad} a {casa}»* + botón circular de cierre de sesión (sin píldora `Ver marco` en la cabecera ni banner de abrazos recibidos).
 - **Pestaña «Marco» compacta en 2 niveles (sin scroll infinito):**
   - Tarjeta superior **`MARCO ACTIVO`** con el nombre del marco seleccionado, píldoras rápidas de cambio cuando el usuario pertenece a 2 o más Hogares, cajón desplegable `+ Gestionar` (renombrar/eliminar/crear Hogar con formulario BYO-R2) y botón ancho **`Ver marco`** situado justo debajo enlazando a `/marco?frameId=<activeFrameId>`.
@@ -140,7 +136,7 @@ Pensado para enviar un recuerdo en menos de 10 segundos con el pulgar (`EnviarCl
 - Evitar jerga técnica visible para la familia (*sync*, *upload*, *cache*, *feed*, *dashboard*).
 
 ### 7.3 Contratos de tests a preservar al editar UI
-Antes de dar por terminada cualquier modificación visual, ejecutar en `la raíz del repositorio`:
+Antes de dar por terminada cualquier modificación visual, ejecutar desde la raíz del repositorio:
 1. `npm run typecheck`
 2. `npm run test`
 3. `npm run lint`

@@ -25,10 +25,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
+  const targetMemoryId = parsed.data.mode === "pinned" ? (parsed.data.memoryId ?? null) : null;
+  if (targetMemoryId) {
+    const existing = await repo.getMemoryById(targetMemoryId);
+    if (!existing || (existing.frameId && existing.frameId !== auth.frameId)) {
+      return NextResponse.json({ error: "Recuerdo no encontrado" }, { status: 404 });
+    }
+  }
+
   const settings = await repo.updateSettings(
     {
       albumMode: parsed.data.mode,
-      pinnedMemoryId: parsed.data.mode === "pinned" ? (parsed.data.memoryId ?? null) : null,
+      pinnedMemoryId: targetMemoryId,
     },
     { bumpSync: false, frameId: auth.frameId }
   );

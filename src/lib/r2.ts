@@ -38,11 +38,60 @@ export const customR2ConfigSchema = z.object({
   secretAccessKey: z.string().trim().min(4, "Secret Access Key requerido").max(200),
 });
 
-const MEDIA_KEY_REGEX = /^(media|thumbs)\/[a-zA-Z0-9-]+\.(webp|jpe?g|png|mp4|webm|mov|svg)$/i;
+const MEDIA_KEY_REGEX = /^(media|thumbs)\/[a-zA-Z0-9-]+\.(webp|jpe?g|png|mp4|webm|mov)$/i;
+const MEDIA_KEY_WITH_SVG_REGEX = /^(media|thumbs)\/[a-zA-Z0-9-]+\.(webp|jpe?g|png|mp4|webm|mov|svg)$/i;
 
-export function isAllowedMediaKey(key: string): boolean {
+export function isAllowedMediaKey(key: string, options?: { allowSvg?: boolean }): boolean {
   if (!key || key.includes("..") || key.includes("\\")) return false;
-  return MEDIA_KEY_REGEX.test(key);
+  return options?.allowSvg ? MEDIA_KEY_WITH_SVG_REGEX.test(key) : MEDIA_KEY_REGEX.test(key);
+}
+
+/**
+ * Validates actual file magic bytes against the expected MIME type so spoofed
+ * payloads (e.g. HTML/JS disguised as an image or video) cannot be uploaded via proxy.
+ */
+export function validateMediaMagicBytes(bytes: Uint8Array, contentType: string): boolean {
+  const mime = contentType.toLowerCase().split(";")[0]?.trim() ?? "";
+  if (bytes.byteLength < 4) return false;
+
+  if (mime === "image/jpeg") {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === "image/png") {
+    return (
+      bytes.byteLength >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (mime === "image/webp") {
+    return (
+      bytes.byteLength >= 12 &&
+      bytes[0] === 0x52 && // R
+      bytes[1] === 0x49 && // I
+      bytes[2] === 0x46 && // F
+      bytes[3] === 0x46 && // F
+      bytes[8] === 0x57 && // W
+      bytes[9] === 0x45 && // E
+      bytes[10] === 0x42 && // B
+      bytes[11] === 0x50 // P
+    );
+  }
+  if (mime === "video/webm") {
+    return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+  }
+  if (mime === "video/mp4" || mime === "video/quicktime") {
+    if (bytes.byteLength < 8) return false;
+    const boxType = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+    return boxType === "ftyp" || boxType === "moov" || boxType === "mdat" || boxType === "wide" || boxType === "free";
+  }
+  return false;
 }
 
 const PHOTO_MIMES: Record<string, string> = {
@@ -429,6 +478,7 @@ export async function verifyR2Connection(
   }
 }
 
+const MAX_CUSTOM_R2_CACHE_ENTRIES = 200;
 const customR2Cache = new Map<string, R2Service>();
 const FRAME_R2_META_TTL_MS = 10 * 60 * 1000;
 const frameR2MetaCache = new Map<string, { r2ConfigEnc: string | null; expiresAt: number }>();
@@ -487,6 +537,10 @@ export function resolveR2ForFrame(
       R2_ACCESS_KEY_ID: decoded.accessKeyId,
       R2_SECRET_ACCESS_KEY: decoded.secretAccessKey,
     });
+    if (customR2Cache.size >= MAX_CUSTOM_R2_CACHE_ENTRIES) {
+      const oldestKey = customR2Cache.keys().next().value;
+      if (oldestKey !== undefined) customR2Cache.delete(oldestKey);
+    }
     customR2Cache.set(frame.r2ConfigEnc, service);
   }
 

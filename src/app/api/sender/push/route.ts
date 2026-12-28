@@ -3,16 +3,48 @@ import { z } from "zod";
 import { resolveSenderAuth } from "@/lib/auth";
 import { getRuntime } from "@/lib/runtime";
 
+function isSafePushEndpoint(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || !host.includes(".")) return false;
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return false;
+    }
+    // Reject IPv4 and IPv6 literals (loopback, RFC1918, cloud metadata endpoints)
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const pushEndpointSchema = z
+  .string()
+  .url()
+  .max(2048)
+  .refine(isSafePushEndpoint, "Endpoint Web Push no permitido (debe ser HTTPS público)");
+
 const subscribeSchema = z.object({
-  endpoint: z.string().url(),
+  endpoint: pushEndpointSchema,
   keys: z.object({
-    p256dh: z.string().min(1),
-    auth: z.string().min(1),
+    p256dh: z.string().min(1).max(256),
+    auth: z.string().min(1).max(128),
   }),
 });
 
 const unsubscribeSchema = z.object({
-  endpoint: z.string().url(),
+  endpoint: pushEndpointSchema,
 });
 
 export async function POST(request: Request) {
@@ -64,6 +96,6 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Endpoint inválido" }, { status: 400 });
   }
 
-  await repo.deletePushSubscription(parsed.data.endpoint);
+  await repo.deletePushSubscription(parsed.data.endpoint, auth.userId);
   return NextResponse.json({ ok: true });
 }
