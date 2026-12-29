@@ -60,46 +60,46 @@ export function RegaloPendiente({
 
   if (!unboxing) {
     return (
-      <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[radial-gradient(circle_at_center,#2E1F21_0%,#161211_78%)] p-8 text-center text-paper">
+      <div className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[radial-gradient(circle_at_center,#2E1F21_0%,#161211_78%)] p-4 text-center text-paper [@media(min-height:540px)]:gap-5 [@media(min-height:540px)]:p-8">
         <button
           type="button"
           onClick={() => setUnboxing(true)}
           aria-label="Abrir regalo"
-          className="group relative flex max-w-xl flex-col items-center rounded-[2rem] border border-paper/15 bg-[#221A1A] px-10 py-12 shadow-2xl transition active:scale-95"
+          className="group relative flex max-w-xl flex-col items-center rounded-[1.75rem] border border-paper/15 bg-[#221A1A] px-7 py-5 shadow-2xl transition active:scale-95 [@media(min-height:540px)]:rounded-[2rem] [@media(min-height:540px)]:px-10 [@media(min-height:540px)]:py-12"
         >
           {/* Ribbon & Gift Box illustration */}
-          <div className="relative mb-7 flex h-28 w-28 items-center justify-center rounded-3xl bg-accent text-paper shadow-xl animate-soft-pulse">
-            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-3 -translate-x-1/2 bg-gold/85" />
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 bg-gold/85" />
-            <Gift className="relative z-10 h-14 w-14 drop-shadow" />
+          <div className="relative mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent text-paper shadow-xl animate-soft-pulse [@media(min-height:540px)]:mb-7 [@media(min-height:540px)]:h-28 [@media(min-height:540px)]:w-28 [@media(min-height:540px)]:rounded-3xl">
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-2 -translate-x-1/2 bg-gold/85 [@media(min-height:540px)]:w-3" />
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 bg-gold/85 [@media(min-height:540px)]:h-3" />
+            <Gift className="relative z-10 h-8 w-8 drop-shadow [@media(min-height:540px)]:h-14 [@media(min-height:540px)]:w-14" />
           </div>
 
           {isMorningGift && (
-            <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-gold/20 px-4 py-1 text-sm font-medium text-gold">
-              <Sparkles className="h-4 w-4" />
+            <span className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-gold/20 px-3 py-0.5 text-xs font-medium text-gold [@media(min-height:540px)]:mb-2 [@media(min-height:540px)]:px-4 [@media(min-height:540px)]:py-1 [@media(min-height:540px)]:text-sm">
+              <Sparkles className="h-3.5 w-3.5 [@media(min-height:540px)]:h-4 [@media(min-height:540px)]:w-4" />
               Buenos días
             </span>
           )}
 
           {/* Gift Tag */}
-          <div className="rounded-2xl border border-paper-border/30 bg-paper px-6 py-3 text-ink shadow">
-            <p className="font-serif text-3xl italic md:text-4xl">
+          <div className="rounded-2xl border border-paper-border/30 bg-paper px-5 py-2 text-ink shadow [@media(min-height:540px)]:px-6 [@media(min-height:540px)]:py-3">
+            <p className="font-serif text-xl italic [@media(min-height:540px)]:text-3xl md:[@media(min-height:540px)]:text-4xl">
               {formatGiftHeadline(unreadQueue, senderName)}
             </p>
           </div>
 
-          <p className="mt-5 text-base text-paper/75">
+          <p className="mt-2.5 text-sm text-paper/75 [@media(min-height:540px)]:mt-5 [@media(min-height:540px)]:text-base">
             {unreadQueue.length === 1
               ? "1 recuerdo nuevo por abrir"
               : `${unreadQueue.length} recuerdos nuevos por abrir`}
           </p>
 
-          <span className="mt-8 inline-flex min-h-14 items-center gap-2 rounded-full bg-accent px-9 text-lg font-semibold text-paper shadow-lg transition group-hover:bg-accent-dark">
+          <span className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-full bg-accent px-7 text-base font-semibold text-paper shadow-lg transition group-hover:bg-accent-dark [@media(min-height:540px)]:mt-8 [@media(min-height:540px)]:min-h-14 [@media(min-height:540px)]:px-9 [@media(min-height:540px)]:text-lg">
             Toca para abrir
           </span>
         </button>
 
-        <div className="pointer-events-none fixed bottom-6 inset-x-0 flex justify-center">
+        <div className="pointer-events-none shrink-0 flex justify-center">
           <CerquicaWordmark size="sm" className="opacity-55" />
         </div>
       </div>
