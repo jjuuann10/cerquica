@@ -17,6 +17,25 @@
   </p>
 </div>
 
+<br />
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./docs/images/marco-cuadro.jpg" alt="Cerquica en modo cuadro limpio" /><br />
+      <sub><strong>Modo Cuadro limpio</strong> · Foto a sangre con pie editorial</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./docs/images/marco-mapa-3d.jpg" alt="Globo terráqueo 3D interactivo offline" /><br />
+      <sub><strong>Globo 3D offline</strong> · Arcos desde casa y recuerdos por ciudad</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./docs/images/marco-tapo-diy.jpg" alt="Montaje DIY con móvil reciclado y enchufe Tapo P100" /><br />
+      <sub><strong>Montaje DIY 24/7</strong> · Dispositivo reciclado + Tapo P100</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## ✨ Qué hace a Cerquica especial
